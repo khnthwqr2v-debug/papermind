@@ -1,0 +1,74 @@
+workflows:
+  ios-unsigned-ipa:
+    name: PaperMind Unsigned IPA (No Apple Developer Account Required)
+    max_build_duration: 60
+    instance_type: mac_mini_m2
+    environment:
+      xcode: latest
+      vars:
+        XCODE_PROJECT: "PaperMind.xcodeproj"
+        XCODE_SCHEME: "PaperMindApp"
+    scripts:
+      - name: Install XcodeGen
+        script: |
+          if ! command -v xcodegen &> /dev/null; then
+            brew install xcodegen
+          fi
+      - name: Generate Xcode Project from project.yml
+        script: |
+          xcodegen generate
+      - name: Build Unsigned .app
+        script: |
+          xcodebuild \
+            -project "$XCODE_PROJECT" \
+            -scheme "$XCODE_SCHEME" \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            clean build
+      - name: Package Unsigned .ipa
+        script: |
+          mkdir -p build/ipa/Payload
+          cp -R build/DerivedData/Build/Products/Release-iphoneos/PaperMindApp.app build/ipa/Payload/
+          cd build/ipa
+          zip -r ../../PaperMind.ipa Payload
+    artifacts:
+      - PaperMind.ipa
+      - build/DerivedData/Logs/**/*.xcactivitylog
+
+  # Apple Developer 계정이 있는 경우 서명된 .ipa 빌드용 워크플로우
+  ios-signed-ipa:
+    name: PaperMind Signed IPA (App Store / Ad-Hoc)
+    max_build_duration: 60
+    instance_type: mac_mini_m2
+    environment:
+      ios_signing:
+        distribution_type: ad_hoc
+        bundle_identifier: com.papermind.app
+      xcode: latest
+      vars:
+        XCODE_PROJECT: "PaperMind.xcodeproj"
+        XCODE_SCHEME: "PaperMindApp"
+    scripts:
+      - name: Install XcodeGen
+        script: |
+          if ! command -v xcodegen &> /dev/null; then
+            brew install xcodegen
+          fi
+      - name: Generate Xcode Project from project.yml
+        script: |
+          xcodegen generate
+      - name: Set up code signing settings on Xcode project
+        script: |
+          xcode-project use-profiles
+      - name: Build Signed .ipa
+        script: |
+          xcode-project build-ipa \
+            --project "$XCODE_PROJECT" \
+            --scheme "$XCODE_SCHEME"
+    artifacts:
+      - build/ios/ipa/*.ipa
+      - /tmp/xcodebuild_logs/*.log
