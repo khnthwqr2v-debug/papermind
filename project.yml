@@ -1,0 +1,45 @@
+name: PaperMind
+options:
+  bundleIdPrefix: com.papermind
+settings:
+  base:
+    SWIFT_VERSION: "5.9"
+    GENERATE_INFOPLIST_FILE: YES
+targets:
+  PaperMindApp:
+    type: application
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - PaperMindApp
+      - Shared
+    info:
+      path: PaperMindApp/Info.plist
+      properties:
+        CFBundleDisplayName: PaperMind
+        UILaunchScreen: {}
+    entitlements:
+      path: PaperMindApp/PaperMindApp.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.com.papermind.app
+    dependencies:
+      - target: PaperMindWidget
+  PaperMindWidget:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - PaperMindWidget
+      - Shared
+    info:
+      path: PaperMindWidget/Info.plist
+      properties:
+        CFBundleDisplayName: PaperMind 위젯
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    entitlements:
+      path: PaperMindWidget/PaperMindWidget.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.com.papermind.app
