@@ -1,0 +1,29 @@
+workflows:
+  ios-unsigned-ipa:
+    name: Build PaperMind IPA
+    max_build_duration: 30
+    environment:
+      xcode: latest
+    scripts:
+      - name: Generate Xcode Project
+        script: |
+          if ! command -v xcodegen &> /dev/null; then
+            brew install xcodegen
+          fi
+          xcodegen generate
+      - name: Build Unsigned IPA
+        script: |
+          xcodebuild -project PaperMind.xcodeproj \
+            -scheme PaperMindApp \
+            -configuration Release \
+            -sdk iphoneos \
+            SYMROOT="$PWD/build" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+          mkdir -p Payload
+          cp -r build/Release-iphoneos/PaperMindApp.app Payload/
+          zip -r PaperMind.ipa Payload
+    artifacts:
+      - PaperMind.ipa
