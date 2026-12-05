@@ -26,29 +26,49 @@ struct Provider: TimelineProvider {
 }
 
 struct PaperMindWidgetEntryView: View {
+    @Environment(\.widgetFamily) private var family
     var entry: Provider.Entry
     
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                Image(systemName: "pencil.and.outline")
-                Text("오늘의 생각 (\(entry.todayMemos.count))")
-                    .font(.caption2.bold())
-            }
-            
-            if entry.todayMemos.isEmpty {
-                Text("아직 오늘 적은 메모가 없어요. 터치해서 기록하기")
-                    .font(.caption2)
-                    .opacity(0.8)
+        Group {
+            if family == .accessoryRectangular {
+                // 잠금화면 위젯: 프라이버시 보호 및 빠른 기록 유도를 위해 깔끔한 안내 문구만 표시
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "pencil.and.outline")
+                        Text("오늘 한 장")
+                            .font(.caption2.bold())
+                    }
+                    Text("오늘의 생각을 기록해보세요!")
+                        .font(.caption)
+                        .lineLimit(2)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             } else {
-                ForEach(entry.todayMemos.prefix(2)) { memo in
-                    Text("• \(memo.content)")
-                        .font(.caption2)
-                        .lineLimit(1)
+                // 홈화면 위젯: 오늘 기록한 메모 미리보기 (자정 이후 새 종이일 때는 안내 문구)
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Image(systemName: "pencil.and.outline")
+                        Text("오늘의 생각")
+                            .font(.caption2.bold())
+                    }
+                    
+                    if entry.todayMemos.isEmpty {
+                        Text("오늘의 생각을 기록해보세요!")
+                            .font(.caption2)
+                            .opacity(0.85)
+                    } else {
+                        ForEach(entry.todayMemos.prefix(2)) { memo in
+                            Text("• \(memo.content)")
+                                .font(.caption2)
+                                .lineLimit(1)
+                        }
+                    }
                 }
             }
         }
         .containerBackground(for: .widget) { Color.clear }
+        .widgetURL(URL(string: "papermind://compose"))
     }
 }
 
