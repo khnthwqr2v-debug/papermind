@@ -751,6 +751,7 @@
     state.draftText = '';
     saveMemos();
     render();
+    window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'smooth' });
 
     if (state.geminiKey.trim()) {
       analyzeMemoWithGemini(cleaned, state.geminiKey.trim(), state.ignoredTodoPhrases, state.settings.geminiModel).then((analysis) => {
@@ -1162,23 +1163,6 @@
 
   function renderTodayView() {
     const todayEntries = state.memos.filter((m) => isToday(m.createdAt));
-    const composerHtml = `
-      <section class="paper-surface composer-card">
-        <div class="composer-head">
-          <span class="sys-title" style="font-size: calc(var(--sys-size) - 0.5px);">오늘의 종이 한 장</span>
-          <span class="composer-date">${escapeHtml(formatKoreanDate(new Date()))}</span>
-        </div>
-        <textarea
-          id="composer-input"
-          class="composer-textarea"
-          placeholder="오늘의 종이에 이어서 적기...&#10;(아무 주제나 편하게 적어보세요)"
-        >${escapeHtml(state.draftText)}</textarea>
-        <div class="composer-foot">
-          <span class="composer-hint">오늘의 종이 아래로 차곡차곡 이어집니다</span>
-          <button type="button" id="btn-submit-memo" class="btn-primary" ${state.draftText.trim() ? '' : 'disabled'}>기록</button>
-        </div>
-      </section>
-    `;
 
     let sheetHtml = '';
     if (todayEntries.length > 0) {
@@ -1194,13 +1178,33 @@
       sheetHtml = `
         <section class="plain-card empty-card">
           <div class="empty-title">오늘의 종이가 아직 비어 있어요</div>
-          <div class="empty-sub">위에 한 줄 적고 '기록'을 누르면 오늘의 종이 한 장에 차례대로 이어집니다.</div>
+          <div class="empty-sub">아래 입력 칸에 한 줄 적고 '기록'을 누르면 오늘의 종이 한 장에 차례대로 이어집니다.</div>
           ${sampleAction}
         </section>
       `;
     }
 
-    return composerHtml + sheetHtml;
+    const composerHtml = `
+      <div class="composer-dock">
+        <section class="paper-surface composer-card">
+          <div class="composer-head">
+            <span class="sys-title" style="font-size: calc(var(--sys-size) - 0.5px);">오늘의 종이 한 장</span>
+            <span class="composer-date">${escapeHtml(formatKoreanDate(new Date()))}</span>
+          </div>
+          <textarea
+            id="composer-input"
+            class="composer-textarea"
+            placeholder="오늘의 종이에 이어서 적기...&#10;(아무 주제나 편하게 적어보세요)"
+          >${escapeHtml(state.draftText)}</textarea>
+          <div class="composer-foot">
+            <span class="composer-hint">오늘의 종이 아래로 차곡차곡 이어집니다</span>
+            <button type="button" id="btn-submit-memo" class="btn-primary" ${state.draftText.trim() ? '' : 'disabled'}>기록</button>
+          </div>
+        </section>
+      </div>
+    `;
+
+    return sheetHtml + composerHtml;
   }
 
   function renderAllRecordsView() {
