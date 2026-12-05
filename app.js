@@ -72,8 +72,9 @@
   };
 
   const GEMINI_MODELS = [
-    { id: 'gemini-4-hydrogen', label: 'Gemini 4 하이드로젠 (추천 · 고성능)' },
-    { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash (빠름 · 가벼움)' }
+    { id: 'gemini-4-hydrogen', label: 'Gemini 4 하이드로젠 (고성능)' },
+    { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash (추천 · 안정)' },
+    { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash (가벼움)' }
   ];
 
   // MARK: - Utilities
@@ -385,12 +386,12 @@
     const candidates = [
       state.workingGeminiModel,
       preferredModel || 'gemini-4-hydrogen',
-      'gemini-2.5-flash',
-      'gemini-2.0-flash'
+      'gemini-3.8-flash',
+      'gemini-2.5-flash'
     ].filter(Boolean);
     const modelsToTry = [...new Set(candidates)];
 
-    let lastError = '알 수 없는 오류';
+    const attemptErrors = [];
     for (const modelId of modelsToTry) {
       const res = await fetch(
         `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelId)}:generateContent?key=${encodeURIComponent(apiKey)}`,
@@ -422,7 +423,7 @@
           .pop()?.trim() || '';
         const rawText = extractJsonObject(answerText || fallbackText);
         if (!rawText) {
-          lastError = `${modelId}: 빈 응답`;
+          attemptErrors.push(`${modelId}: 빈 응답`);
           continue;
         }
         try {
@@ -430,7 +431,7 @@
           state.workingGeminiModel = modelId;
           return { parsed, usedModel: modelId };
         } catch (parseErr) {
-          lastError = `${modelId}: JSON 해석 오류(${parseErr.message})`;
+          attemptErrors.push(`${modelId}: JSON 오류(${parseErr.message})`);
           continue;
         }
       }
@@ -442,14 +443,15 @@
       } catch {
         // ignore
       }
-      lastError = apiErrMsg ? `HTTP ${res.status}: ${apiErrMsg}` : `HTTP ${res.status}`;
+      const errDetail = apiErrMsg ? `${modelId}(${res.status}): ${apiErrMsg}` : `${modelId}(HTTP ${res.status})`;
+      attemptErrors.push(errDetail);
 
       const isInvalidKey = apiErrMsg.toLowerCase().includes('api key not valid');
       if (isInvalidKey || ![400, 403, 404, 429, 500, 503].includes(res.status)) {
-        throw new Error(lastError);
+        throw new Error(errDetail);
       }
     }
-    throw new Error(lastError);
+    throw new Error(attemptErrors.join(' | ') || '연결 실패');
   }
 
   async function organizeWithGemini(memos, apiKey, modelId) {
