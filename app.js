@@ -367,12 +367,20 @@
     return { groups, classifications: classMap, usedLocal: true };
   }
 
-  async function callGeminiJSON(prompt, apiKey, preferredModel, temperature = 0.2) {
-    const modelsToTry = preferredModel === 'gemini-2.5-flash'
-      ? ['gemini-2.5-flash']
-      : [preferredModel || 'gemini-4-hydrogen', 'gemini-2.5-flash'];
+  function stripJsonFences(text) {
+    let s = String(text || '').trim();
+    if (s.startsWith('```')) {
+      s = s.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
+    }
+    return s;
+  }
 
-    let lastStatus = 0;
+  async function callGeminiJSON(prompt, rawApiKey, preferredModel, temperature = 0.2) {
+    const apiKey = String(rawApiKey || '').trim().replace(/^["']|["']$/g, '');
+    const candidates = [preferredModel || 'gemini-4-hydrogen', 'gemini-2.5-flash', 'gemini-2.0-flash'];
+    const modelsToTry = [...new Set(candidates)];
+
+    let lastError = '알 수 없는 오류';
     for (const modelId of modelsToTry) {
       const res = await fetch(
         `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelId)}:generateContent?key=${encodeURIComponent(apiKey)}`,
@@ -391,18 +399,34 @@
 
       if (res.ok) {
         const data = await res.json();
-        const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
+        const parts = data?.candidates?.[0]?.content?.parts || [];
+        const answerText = parts
+          .filter((p) => !p.thought && typeof p.text === 'string')
+          .map((p) => p.text)
+          .join('\n')
+          .trim();
+        const fallbackText = typeof parts[0]?.text === 'string' ? parts[0].text.trim() : '';
+        const rawText = stripJsonFences(answerText || fallbackText);
         if (!rawText) throw new Error('빈 응답');
         return { parsed: JSON.parse(rawText), usedModel: modelId };
       }
 
-      lastStatus = res.status;
-      // 404/400 등 모델 미지원일 때만 하위 모델로 폴백
-      if (res.status !== 404 && res.status !== 400) {
-        throw new Error(`HTTP ${res.status}`);
+      let apiErrMsg = '';
+      try {
+        const errJson = await res.json();
+        apiErrMsg = errJson?.error?.message || '';
+      } catch {
+        // ignore
+      }
+      lastError = apiErrMsg ? `HTTP ${res.status}: ${apiErrMsg}` : `HTTP ${res.status}`;
+
+      // 키 자체 오류(API_KEY_INVALID)가 아니면 하위 모델로 자동 폴백 시도
+      const isInvalidKey = apiErrMsg.toLowerCase().includes('api key not valid');
+      if (isInvalidKey || ![400, 403, 404, 429, 500, 503].includes(res.status)) {
+        throw new Error(lastError);
       }
     }
-    throw new Error(`HTTP ${lastStatus || 400}`);
+    throw new Error(lastError);
   }
 
   async function organizeWithGemini(memos, apiKey, modelId) {
@@ -427,7 +451,7 @@
       memoListText
     ].join('\n');
 
-    const { parsed } = await callGeminiJSON(prompt, apiKey, modelId, 0.2);
+    const { parsed, usedModel } = await callGeminiJSON(prompt, apiKey, modelId, 0.2);
     const classMap = {};
     for (const entry of parsed.classifications || []) {
       if (entry?.memoID && entry?.category) {
@@ -448,7 +472,7 @@
       memoIDs: Array.isArray(g.memoIDs) ? g.memoIDs : []
     }));
 
-    return { groups, classifications: classMap, usedLocal: false };
+    return { groups, classifications: classMap, usedLocal: false, usedModel };
   }
 
   async function analyzeMemoWithGemini(text, apiKey, ignoredPhrases = [], modelId = 'gemini-4-hydrogen') {
@@ -844,7 +868,7 @@
     try {
       const remote = await organizeWithGemini(state.memos, key, state.settings.geminiModel);
       applyLibrarianResult(remote);
-      state.librarianStatus = `Gemini AI 사서가 모든 기록을 분류하고 ${remote.groups.length}개 주제로 정리했어요.`;
+      state.librarianStatus = `Gemini(${remote.usedModel}) AI 사서가 모든 기록을 분류하고 ${remote.groups.length}개 주제로 정리했어요.`;
     } catch (err) {
       const local = organizeLocally(state.memos);
       applyLibrarianResult(local);
@@ -852,6 +876,50 @@
     } finally {
       state.isClustering = false;
       render();
+    }
+  }
+
+  async function testGeminiConnection() {
+    const inp = document.getElementById('inp-gemini-key');
+    const out = document.getElementById('gemini-test-result');
+    const btn = document.getElementById('btn-test-gemini');
+    const key = String(inp?.value || state.geminiKey || '').trim().replace(/^["']|["']$/g, '');
+
+    if (!key) {
+      if (out) {
+        out.textContent = '먼저 API Key를 붙여 넣어 주세요.';
+        out.style.color = 'var(--accent)';
+      }
+      return;
+    }
+
+    state.geminiKey = key;
+    safeSet(STORAGE_KEYS.geminiKey, key);
+    if (btn) btn.disabled = true;
+    if (out) {
+      out.textContent = '연결 확인 중...';
+      out.style.color = 'var(--ink-sub)';
+    }
+
+    try {
+      const { usedModel } = await callGeminiJSON(
+        '{"ok":true} 형식으로만 짧게 답하세요.',
+        key,
+        state.settings.geminiModel,
+        0
+      );
+      if (out) {
+        out.textContent = `연결 성공! (사용 모델: ${usedModel})`;
+        out.style.color = '#2E7D32';
+      }
+      showToast(`연결 성공 (${usedModel})`);
+    } catch (err) {
+      if (out) {
+        out.textContent = `연결 실패: ${err.message}`;
+        out.style.color = 'var(--accent)';
+      }
+    } finally {
+      if (btn) btn.disabled = false;
     }
   }
 
@@ -1429,7 +1497,11 @@
         </div>
         <div class="settings-row">
           <label for="inp-gemini-key" class="sys-label" style="font-weight:700; color:var(--ink);">Google AI Studio API Key</label>
-          <input id="inp-gemini-key" type="password" class="settings-input" placeholder="AIza... (미입력 시 로컬 규칙 동작)" value="${escapeHtml(state.geminiKey)}" />
+          <div style="display:flex; gap:8px; align-items:center;">
+            <input id="inp-gemini-key" type="password" class="settings-input" style="flex:1;" placeholder="AIza... (미입력 시 로컬 규칙 동작)" value="${escapeHtml(state.geminiKey)}" />
+            <button type="button" id="btn-test-gemini" class="btn-secondary" data-action="test-gemini" style="white-space:nowrap;">연결 테스트</button>
+          </div>
+          <div id="gemini-test-result" class="sys-label"></div>
         </div>
         <div class="sys-label">입력한 API Key는 현재 브라우저 기기 내부(localStorage)에만 저장되며, <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer" style="color:var(--accent); font-weight:600;">Google AI Studio</a>에서 무료 발급받을 수 있습니다.</div>
       </section>
@@ -1572,10 +1644,14 @@
         saveSettings();
         showToast('AI 모델을 변경했어요.');
       });
-      keyInp?.addEventListener('change', (e) => {
-        state.geminiKey = e.target.value.trim();
+      keyInp?.addEventListener('input', (e) => {
+        state.geminiKey = e.target.value.trim().replace(/^["']|["']$/g, '');
         safeSet(STORAGE_KEYS.geminiKey, state.geminiKey);
-        showToast('Gemini API Key를 저장했어요.');
+      });
+      keyInp?.addEventListener('change', (e) => {
+        state.geminiKey = e.target.value.trim().replace(/^["']|["']$/g, '');
+        safeSet(STORAGE_KEYS.geminiKey, state.geminiKey);
+        showToast(state.geminiKey ? 'Gemini API Key를 저장했어요.' : 'API Key를 비웠어요.');
       });
     }
   }
@@ -1678,6 +1754,10 @@
         }
         case 'run-librarian': {
           runLibrarianClustering();
+          break;
+        }
+        case 'test-gemini': {
+          testGeminiConnection();
           break;
         }
         case 'jump-memo': {
