@@ -67,8 +67,14 @@
     systemFontId: 'system-sans',
     systemFontSize: 14,
     writingFontId: 'system-sans',
-    writingFontSize: 14
+    writingFontSize: 14,
+    geminiModel: 'gemini-4-hydrogen'
   };
+
+  const GEMINI_MODELS = [
+    { id: 'gemini-4-hydrogen', label: 'Gemini 4 하이드로젠 (추천 · 고성능)' },
+    { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash (빠름 · 가벼움)' }
+  ];
 
   // MARK: - Utilities
 
@@ -361,7 +367,45 @@
     return { groups, classifications: classMap, usedLocal: true };
   }
 
-  async function organizeWithGemini(memos, apiKey) {
+  async function callGeminiJSON(prompt, apiKey, preferredModel, temperature = 0.2) {
+    const modelsToTry = preferredModel === 'gemini-2.5-flash'
+      ? ['gemini-2.5-flash']
+      : [preferredModel || 'gemini-4-hydrogen', 'gemini-2.5-flash'];
+
+    let lastStatus = 0;
+    for (const modelId of modelsToTry) {
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelId)}:generateContent?key=${encodeURIComponent(apiKey)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: prompt }] }],
+            generationConfig: {
+              temperature,
+              responseMimeType: 'application/json'
+            }
+          })
+        }
+      );
+
+      if (res.ok) {
+        const data = await res.json();
+        const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
+        if (!rawText) throw new Error('빈 응답');
+        return { parsed: JSON.parse(rawText), usedModel: modelId };
+      }
+
+      lastStatus = res.status;
+      // 404/400 등 모델 미지원일 때만 하위 모델로 폴백
+      if (res.status !== 404 && res.status !== 400) {
+        throw new Error(`HTTP ${res.status}`);
+      }
+    }
+    throw new Error(`HTTP ${lastStatus || 400}`);
+  }
+
+  async function organizeWithGemini(memos, apiKey, modelId) {
     const categoryList = CATEGORIES.join(', ');
     const memoListText = memos
       .map((m) => `[${m.id}] ${m.content.replace(/\n/g, ' ')}`)
@@ -383,27 +427,7 @@
       memoListText
     ].join('\n');
 
-    const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: prompt }] }],
-          generationConfig: { responseMimeType: 'application/json' }
-        })
-      }
-    );
-
-    if (!res.ok) {
-      throw new Error(`HTTP ${res.status}`);
-    }
-
-    const data = await res.json();
-    const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-    if (!rawText) throw new Error('빈 응답');
-
-    const parsed = JSON.parse(rawText);
+    const { parsed } = await callGeminiJSON(prompt, apiKey, modelId, 0.2);
     const classMap = {};
     for (const entry of parsed.classifications || []) {
       if (entry?.memoID && entry?.category) {
@@ -427,7 +451,7 @@
     return { groups, classifications: classMap, usedLocal: false };
   }
 
-  async function analyzeMemoWithGemini(text, apiKey, ignoredPhrases = []) {
+  async function analyzeMemoWithGemini(text, apiKey, ignoredPhrases = [], modelId = 'gemini-4-hydrogen') {
     if (!apiKey) return null;
     const categoryList = CATEGORIES.join(', ');
     const ignoredSection = ignoredPhrases.length
@@ -450,25 +474,7 @@
     ].join('\n');
 
     try {
-      const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contents: [{ parts: [{ text: prompt }] }],
-            generationConfig: {
-              temperature: 0.1,
-              responseMimeType: 'application/json'
-            }
-          })
-        }
-      );
-      if (!res.ok) return null;
-      const data = await res.json();
-      const raw = data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
-      if (!raw) return null;
-      const parsed = JSON.parse(raw);
+      const { parsed } = await callGeminiJSON(prompt, apiKey, modelId, 0.1);
       return {
         proofreadText: typeof parsed.proofreadText === 'string' && parsed.proofreadText.trim()
           ? parsed.proofreadText.trim()
@@ -688,7 +694,7 @@
     render();
 
     if (state.geminiKey.trim()) {
-      analyzeMemoWithGemini(cleaned, state.geminiKey.trim(), state.ignoredTodoPhrases).then((analysis) => {
+      analyzeMemoWithGemini(cleaned, state.geminiKey.trim(), state.ignoredTodoPhrases, state.settings.geminiModel).then((analysis) => {
         if (!analysis) return;
         const target = state.memos.find((m) => m.id === memoId);
         if (!target) return;
@@ -836,7 +842,7 @@
     }
 
     try {
-      const remote = await organizeWithGemini(state.memos, key);
+      const remote = await organizeWithGemini(state.memos, key, state.settings.geminiModel);
       applyLibrarianResult(remote);
       state.librarianStatus = `Gemini AI 사서가 모든 기록을 분류하고 ${remote.groups.length}개 주제로 정리했어요.`;
     } catch (err) {
@@ -1415,8 +1421,17 @@
 
       <section class="plain-card settings-group">
         <h2 class="sys-title" style="margin:0;">Gemini AI 사서 설정 (선택)</h2>
-        <input id="inp-gemini-key" type="password" class="settings-input" placeholder="AIza... (미입력 시 로컬 분류 동작)" value="${escapeHtml(state.geminiKey)}" />
-        <div class="sys-label">입력한 API Key는 현재 브라우저 기기 내부(localStorage)에만 저장됩니다.</div>
+        <div class="settings-row">
+          <label for="sel-gemini-model" class="sys-label" style="font-weight:700; color:var(--ink);">AI 모델</label>
+          <select id="sel-gemini-model" class="settings-select">
+            ${GEMINI_MODELS.map((m) => `<option value="${escapeHtml(m.id)}" ${m.id === state.settings.geminiModel ? 'selected' : ''}>${escapeHtml(m.label)}</option>`).join('')}
+          </select>
+        </div>
+        <div class="settings-row">
+          <label for="inp-gemini-key" class="sys-label" style="font-weight:700; color:var(--ink);">Google AI Studio API Key</label>
+          <input id="inp-gemini-key" type="password" class="settings-input" placeholder="AIza... (미입력 시 로컬 규칙 동작)" value="${escapeHtml(state.geminiKey)}" />
+        </div>
+        <div class="sys-label">입력한 API Key는 현재 브라우저 기기 내부(localStorage)에만 저장되며, <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer" style="color:var(--accent); font-weight:600;">Google AI Studio</a>에서 무료 발급받을 수 있습니다.</div>
       </section>
 
       <section class="plain-card settings-group">
@@ -1527,6 +1542,7 @@
       const rngSys = document.getElementById('rng-sys-size');
       const selWrite = document.getElementById('sel-write-font');
       const rngWrite = document.getElementById('rng-write-size');
+      const selGeminiModel = document.getElementById('sel-gemini-model');
       const keyInp = document.getElementById('inp-gemini-key');
 
       selSys?.addEventListener('change', (e) => {
@@ -1550,6 +1566,11 @@
         saveSettings();
         const lbl = document.getElementById('lbl-write-size');
         if (lbl) lbl.textContent = `${state.settings.writingFontSize}pt`;
+      });
+      selGeminiModel?.addEventListener('change', (e) => {
+        state.settings.geminiModel = e.target.value;
+        saveSettings();
+        showToast('AI 모델을 변경했어요.');
       });
       keyInp?.addEventListener('change', (e) => {
         state.geminiKey = e.target.value.trim();
