@@ -1,4 +1,4 @@
-const CACHE_NAME = 'oneul-han-jang-v7';
+const CACHE_NAME = 'oneul-han-jang-v9';
 const ASSETS = [
   './',
   './index.html',
@@ -32,7 +32,7 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin) return;
 
   event.respondWith(
-    fetch(request)
+    fetch(request, { cache: 'no-cache' })
       .then((response) => {
         if (response && response.status === 200) {
           const cloned = response.clone();

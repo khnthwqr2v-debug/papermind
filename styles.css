@@ -198,10 +198,10 @@ button, input, textarea, select {
 }
 
 .composer-card {
-  padding: 12px 14px;
+  padding: 10px 12px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 7px;
 }
 
 .composer-head {
@@ -219,17 +219,17 @@ button, input, textarea, select {
 
 .composer-textarea {
   width: 100%;
-  min-height: 60px;
-  max-height: 150px;
+  min-height: 46px;
+  max-height: 135px;
   resize: vertical;
   border: 1px solid rgba(224, 215, 198, 0.85);
-  border-radius: 12px;
+  border-radius: 11px;
   background-color: rgba(249, 246, 240, 0.65);
-  padding: 10px 12px;
+  padding: 9px 11px;
   font-family: var(--write-font);
   /* Minimum 16px prevents iOS Safari from zooming in on focus */
   font-size: max(16px, var(--write-size));
-  line-height: 1.5;
+  line-height: 1.48;
   color: var(--ink);
   outline: none;
   transition: border-color 0.15s ease, background-color 0.15s ease;
@@ -331,10 +331,44 @@ button, input, textarea, select {
   gap: 8px;
 }
 
+.sheet-checklist-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
 .sheet-checklist-heading {
   font-size: calc(var(--sys-size) - 2.5px);
   font-weight: 700;
   color: var(--accent);
+}
+
+.sheet-mini-toggle, .sheet-completed-toggle {
+  border: none;
+  background: transparent;
+  color: var(--ink-sub);
+  font-size: calc(var(--sys-size) - 3px);
+  font-weight: 600;
+  padding: 2px 6px;
+  border-radius: 6px;
+  cursor: pointer;
+  text-align: left;
+  width: fit-content;
+}
+
+.sheet-mini-toggle:hover, .sheet-completed-toggle:hover {
+  background-color: rgba(44, 42, 41, 0.06);
+}
+
+.entry-tappable {
+  cursor: pointer;
+}
+
+.entry-time-subtle {
+  font-size: calc(var(--sys-size) - 3px);
+  color: rgba(115, 110, 102, 0.78);
+  margin-bottom: 2px;
 }
 
 .check-item-wrap {

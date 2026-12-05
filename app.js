@@ -565,6 +565,8 @@
     isClustering: false,
     editingMemoID: null,
     editingText: '',
+    collapseSheetChecklists: false,
+    showCompletedChecks: false,
     calendarMonth: new Date(new Date().getFullYear(), new Date().getMonth(), 1),
     selectedDayKey: toDayKey(new Date()),
     currentDayKey: toDayKey(new Date()),
@@ -1094,24 +1096,45 @@
     const checklists = sorted.flatMap((memo) =>
       memo.checklistItems.map((item) => ({ memoId: memo.id, item }))
     );
+    const pendingChecks = checklists.filter((p) => !p.item.isCompleted);
+    const completedChecks = checklists.filter((p) => p.item.isCompleted);
+    const visibleChecks = state.showCompletedChecks ? checklists : pendingChecks;
 
     const checklistHtml = checklists.length
       ? `
         <div class="sheet-checklist-box">
-          <div class="sheet-checklist-heading">이 종이에서 챙길 일</div>
-          ${checklists
-            .map(
-              ({ memoId, item }) => `
-              <div class="check-item-wrap">
-                <button type="button" class="check-row ${item.isCompleted ? 'done' : ''}" data-action="toggle-check" data-memo-id="${escapeHtml(memoId)}" data-item-id="${escapeHtml(item.id)}">
-                  <span class="check-circle">${item.isCompleted ? '✓' : ''}</span>
-                  <span class="check-text">${escapeHtml(item.title)}</span>
-                </button>
-                <button type="button" class="check-dismiss-btn" title="할 일 아님 (제외)" aria-label="챙길 일에서 제외" data-action="dismiss-check" data-memo-id="${escapeHtml(memoId)}" data-item-id="${escapeHtml(item.id)}">×</button>
-              </div>
-            `
-            )
-            .join('')}
+          <div class="sheet-checklist-top">
+            <span class="sheet-checklist-heading">이 종이에서 챙길 일 · ${pendingChecks.length ? `${pendingChecks.length}개 남음` : '모두 완료'}</span>
+            <button type="button" class="sheet-mini-toggle" data-action="toggle-sheet-checks-collapse">
+              ${state.collapseSheetChecklists ? '펼치기' : '접기'}
+            </button>
+          </div>
+          ${
+            state.collapseSheetChecklists
+              ? ''
+              : `
+                ${visibleChecks
+                  .map(
+                    ({ memoId, item }) => `
+                    <div class="check-item-wrap">
+                      <button type="button" class="check-row ${item.isCompleted ? 'done' : ''}" data-action="toggle-check" data-memo-id="${escapeHtml(memoId)}" data-item-id="${escapeHtml(item.id)}">
+                        <span class="check-circle">${item.isCompleted ? '✓' : ''}</span>
+                        <span class="check-text">${escapeHtml(item.title)}</span>
+                      </button>
+                      <button type="button" class="check-dismiss-btn" title="할 일 아님 (제외)" aria-label="챙길 일에서 제외" data-action="dismiss-check" data-memo-id="${escapeHtml(memoId)}" data-item-id="${escapeHtml(item.id)}">×</button>
+                    </div>
+                  `
+                  )
+                  .join('')}
+                ${
+                  completedChecks.length > 0
+                    ? `<button type="button" class="sheet-completed-toggle" data-action="toggle-show-completed-checks">
+                        ${state.showCompletedChecks ? '완료된 일 숨기기' : `완료된 일 ${completedChecks.length}개 보기`}
+                      </button>`
+                    : ''
+                }
+              `
+          }
         </div>
       `
       : '';
@@ -1124,24 +1147,21 @@
             ${divider}
             <div class="entry-edit-box">
               <textarea id="inline-edit-input" class="entry-edit-textarea">${escapeHtml(state.editingText)}</textarea>
-              <div class="entry-edit-buttons">
-                <button type="button" class="btn-secondary" data-action="cancel-edit">취소</button>
-                <button type="button" class="btn-primary" data-action="save-edit" data-memo-id="${escapeHtml(entry.id)}">저장</button>
+              <div class="entry-edit-buttons" style="justify-content:space-between;">
+                <button type="button" class="icon-btn danger" data-action="delete-memo" data-memo-id="${escapeHtml(entry.id)}">지우기</button>
+                <div style="display:flex; gap:8px;">
+                  <button type="button" class="btn-secondary" data-action="cancel-edit">취소</button>
+                  <button type="button" class="btn-primary" data-action="save-edit" data-memo-id="${escapeHtml(entry.id)}">저장</button>
+                </div>
               </div>
             </div>
           `;
         }
         return `
           ${divider}
-          <article class="entry-item">
-            <div class="entry-meta">
-              <span class="entry-time">${escapeHtml(formatKoreanTime(entry.createdAt))}</span>
-              <div class="entry-actions">
-                <button type="button" class="icon-btn" data-action="start-edit" data-memo-id="${escapeHtml(entry.id)}">고치기</button>
-                <button type="button" class="icon-btn danger" data-action="delete-memo" data-memo-id="${escapeHtml(entry.id)}">지우기</button>
-              </div>
-            </div>
-            <div class="writing-text" data-action="start-edit" data-memo-id="${escapeHtml(entry.id)}">${escapeHtml(entry.content)}</div>
+          <article class="entry-item entry-tappable" data-action="start-edit" data-memo-id="${escapeHtml(entry.id)}">
+            <div class="entry-time-subtle">${escapeHtml(formatKoreanTime(entry.createdAt))}</div>
+            <div class="writing-text">${escapeHtml(entry.content)}</div>
           </article>
         `;
       })
@@ -1187,17 +1207,14 @@
     const composerHtml = `
       <div class="composer-dock">
         <section class="paper-surface composer-card">
-          <div class="composer-head">
-            <span class="sys-title" style="font-size: calc(var(--sys-size) - 0.5px);">오늘의 종이 한 장</span>
-            <span class="composer-date">${escapeHtml(formatKoreanDate(new Date()))}</span>
-          </div>
           <textarea
             id="composer-input"
             class="composer-textarea"
-            placeholder="오늘의 종이에 이어서 적기...&#10;(아무 주제나 편하게 적어보세요)"
+            rows="2"
+            placeholder="오늘의 종이에 이어서 적기... (아무 주제나 편하게)"
           >${escapeHtml(state.draftText)}</textarea>
           <div class="composer-foot">
-            <span class="composer-hint">오늘의 종이 아래로 차곡차곡 이어집니다</span>
+            <span class="composer-hint">${escapeHtml(formatKoreanDate(new Date()))} · 오늘의 종이 아래로 차곡차곡 이어집니다</span>
             <button type="button" id="btn-submit-memo" class="btn-primary" ${state.draftText.trim() ? '' : 'disabled'}>기록</button>
           </div>
         </section>
@@ -1264,17 +1281,29 @@
     return calendarHtml + sheetHtml;
   }
 
+  function isActiveLibrarianMemo(memo) {
+    if (
+      memo.internalCategory === '투두리스트' &&
+      memo.checklistItems.length > 0 &&
+      memo.checklistItems.every((c) => c.isCompleted)
+    ) {
+      return false;
+    }
+    return true;
+  }
+
   function renderMindMapHtml() {
     const rx = 35;
     const ry = 36;
     const cx = 50;
     const cy = 50;
+    const activeMemos = state.memos.filter(isActiveLibrarianMemo);
 
     const nodes = CATEGORIES.map((cat, idx) => {
       const angle = (idx / CATEGORIES.length) * Math.PI * 2 - Math.PI / 2;
       const x = cx + Math.cos(angle) * rx;
       const y = cy + Math.sin(angle) * ry;
-      const count = state.memos.filter((m) => m.internalCategory === cat).length;
+      const count = activeMemos.filter((m) => m.internalCategory === cat).length;
       const isSelected = state.selectedCategory === cat;
       return { cat, x, y, count, isSelected };
     });
@@ -1314,7 +1343,7 @@
         <svg class="mindmap-svg">${linesSvg}</svg>
         <div class="mindmap-center">
           <div class="mindmap-center-title">오늘 한 장</div>
-          <div class="mindmap-center-count">${state.memos.length}</div>
+          <div class="mindmap-center-count">${activeMemos.length}</div>
         </div>
         ${nodeButtons}
       </div>
@@ -1322,10 +1351,16 @@
   }
 
   function renderLibrarianMemoRow(memo) {
-    const checksHtml = memo.checklistItems.length
+    const isTodoStyle = memo.checklistItems.length > 0;
+    const displayChecks =
+      memo.internalCategory === '투두리스트'
+        ? memo.checklistItems.filter((item) => !item.isCompleted)
+        : memo.checklistItems;
+
+    const checksHtml = displayChecks.length
       ? `
-        <div style="display:flex; flex-direction:column; gap:5px; margin-top:4px;">
-          ${memo.checklistItems
+        <div style="display:flex; flex-direction:column; gap:6px; margin-top:2px;">
+          ${displayChecks
             .map(
               (item) => `
             <button type="button" class="check-row ${item.isCompleted ? 'done' : ''}" data-action="toggle-check" data-memo-id="${escapeHtml(memo.id)}" data-item-id="${escapeHtml(item.id)}">
@@ -1339,13 +1374,17 @@
       `
       : '';
 
+    const bodyContentHtml = isTodoStyle
+      ? ''
+      : `<div class="writing-text">${escapeHtml(memo.content)}</div>`;
+
     return `
       <div class="librarian-memo-item">
         <div class="librarian-memo-top">
           <span class="sys-label">${escapeHtml(formatKoreanDate(memo.createdAt, true))}</span>
           <button type="button" class="jump-link-btn" data-action="jump-memo" data-memo-id="${escapeHtml(memo.id)}">이 종이로 이동 →</button>
         </div>
-        <div class="writing-text">${escapeHtml(memo.content)}</div>
+        ${bodyContentHtml}
         ${checksHtml}
       </div>
     `;
@@ -1378,7 +1417,7 @@
     let bodyHtml = '';
     if (state.librarianMode === 'mindMap') {
       const catMemos = state.memos
-        .filter((m) => m.internalCategory === state.selectedCategory)
+        .filter((m) => isActiveLibrarianMemo(m) && m.internalCategory === state.selectedCategory)
         .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
 
       const drawerHtml = `
@@ -1390,14 +1429,23 @@
           ${
             catMemos.length
               ? catMemos.map(renderLibrarianMemoRow).join('')
-              : `<div class="sys-label" style="padding:8px 0;">이 분류에 해당하는 기록이 아직 없어요.</div>`
+              : `<div class="sys-label" style="padding:8px 0;">${state.selectedCategory === '투두리스트' ? '남아 있는 미완료 할 일이 없어요.' : '이 분류에 해당하는 기록이 아직 없어요.'}</div>`
           }
         </section>
       `;
 
       bodyHtml = renderMindMapHtml() + drawerHtml;
     } else {
-      if (state.clusters.length === 0) {
+      const activeGroups = state.clusters
+        .map((group) => ({
+          ...group,
+          matched: group.memoIDs
+            .map((id) => state.memos.find((m) => m.id === id))
+            .filter((m) => m && isActiveLibrarianMemo(m))
+        }))
+        .filter((g) => g.matched.length > 0);
+
+      if (activeGroups.length === 0) {
         bodyHtml = `
           <section class="plain-card empty-card">
             <div class="empty-title">아직 정리된 묶음이 없어요</div>
@@ -1405,22 +1453,17 @@
           </section>
         `;
       } else {
-        bodyHtml = state.clusters
-          .map((group) => {
-            const matched = group.memoIDs
-              .map((id) => state.memos.find((m) => m.id === id))
-              .filter(Boolean);
-            return `
+        bodyHtml = activeGroups
+          .map((group) => `
               <section class="plain-card cluster-card">
                 <div class="librarian-memo-top">
                   <h3 class="sys-title" style="margin:0; font-size:calc(var(--sys-size) + 0.5px);">${escapeHtml(group.themeTitle)}</h3>
                   ${group.categoryTag ? `<span class="tag-badge">${escapeHtml(group.categoryTag)}</span>` : ''}
                 </div>
                 <div class="sys-label">${escapeHtml(group.summary)}</div>
-                ${matched.map(renderLibrarianMemoRow).join('')}
+                ${group.matched.map(renderLibrarianMemoRow).join('')}
               </section>
-            `;
-          })
+            `)
           .join('');
       }
     }
@@ -1726,6 +1769,16 @@
           comp?.scrollIntoView({ behavior: 'smooth', block: 'center' });
           break;
         }
+        case 'toggle-sheet-checks-collapse': {
+          state.collapseSheetChecklists = !state.collapseSheetChecklists;
+          render();
+          break;
+        }
+        case 'toggle-show-completed-checks': {
+          state.showCompletedChecks = !state.showCompletedChecks;
+          render();
+          break;
+        }
         case 'toggle-check': {
           toggleChecklistItem(memoId, target.dataset.itemId);
           break;
@@ -1926,7 +1979,17 @@
     render();
 
     if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.register('./sw.js').catch(() => {});
+      const hadController = Boolean(navigator.serviceWorker.controller);
+      let swReloading = false;
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (hadController && !swReloading) {
+          swReloading = true;
+          window.location.reload();
+        }
+      });
+      navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' })
+        .then((reg) => reg.update().catch(() => {}))
+        .catch(() => {});
     }
   }
 
