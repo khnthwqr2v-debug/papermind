@@ -206,8 +206,42 @@ body.is-composing .composer-dock {
   position: sticky;
   bottom: calc(64px + var(--safe-bottom));
   z-index: 25;
-  padding-top: 10px;
-  background: linear-gradient(to bottom, rgba(249, 246, 240, 0), var(--bg) 22%);
+  padding-top: 14px;
+  background: linear-gradient(to bottom, rgba(249, 246, 240, 0), var(--bg) 28%);
+}
+
+.scroll-top-row {
+  display: flex;
+  justify-content: center;
+  padding: 2px 0 10px;
+}
+
+body.is-composing .scroll-top-row {
+  display: none;
+}
+
+.scroll-top-mini {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 1px solid rgba(224, 215, 198, 0.9);
+  background-color: rgba(255, 253, 249, 0.88);
+  color: rgba(115, 110, 102, 0.78);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: transform 0.12s ease, color 0.15s ease;
+}
+
+.scroll-top-mini svg {
+  width: 14px;
+  height: 14px;
+}
+
+.scroll-top-mini:active {
+  transform: scale(0.92);
+  color: var(--accent);
 }
 
 .composer-card {

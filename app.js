@@ -1209,8 +1209,19 @@
       `;
     }
 
+    const scrollTopHtml = todayEntries.length > 0
+      ? `
+        <div class="scroll-top-row">
+          <button type="button" class="scroll-top-mini" data-action="scroll-to-top" aria-label="맨 위로 올라가기" title="맨 위로">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="M6 11l6-6 6 6"/></svg>
+          </button>
+        </div>
+      `
+      : '';
+
     const composerHtml = `
       <div class="composer-dock">
+        ${scrollTopHtml}
         <section class="paper-surface composer-card">
           <div class="composer-inline-row">
             <textarea
@@ -1818,6 +1829,10 @@
           const comp = document.getElementById('composer-input');
           comp?.focus();
           comp?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          break;
+        }
+        case 'scroll-to-top': {
+          window.scrollTo({ top: 0, behavior: 'smooth' });
           break;
         }
         case 'toggle-sheet-checks-collapse': {
