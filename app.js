@@ -367,17 +367,27 @@
     return { groups, classifications: classMap, usedLocal: true };
   }
 
-  function stripJsonFences(text) {
+  function extractJsonObject(text) {
     let s = String(text || '').trim();
     if (s.startsWith('```')) {
       s = s.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
+    }
+    const start = s.indexOf('{');
+    const end = s.lastIndexOf('}');
+    if (start !== -1 && end > start) {
+      return s.slice(start, end + 1);
     }
     return s;
   }
 
   async function callGeminiJSON(prompt, rawApiKey, preferredModel, temperature = 0.2) {
     const apiKey = String(rawApiKey || '').trim().replace(/^["']|["']$/g, '');
-    const candidates = [preferredModel || 'gemini-4-hydrogen', 'gemini-2.5-flash', 'gemini-2.0-flash'];
+    const candidates = [
+      state.workingGeminiModel,
+      preferredModel || 'gemini-4-hydrogen',
+      'gemini-2.5-flash',
+      'gemini-2.0-flash'
+    ].filter(Boolean);
     const modelsToTry = [...new Set(candidates)];
 
     let lastError = '알 수 없는 오류';
@@ -391,6 +401,7 @@
             contents: [{ parts: [{ text: prompt }] }],
             generationConfig: {
               temperature,
+              maxOutputTokens: 4096,
               responseMimeType: 'application/json'
             }
           })
@@ -405,10 +416,23 @@
           .map((p) => p.text)
           .join('\n')
           .trim();
-        const fallbackText = typeof parts[0]?.text === 'string' ? parts[0].text.trim() : '';
-        const rawText = stripJsonFences(answerText || fallbackText);
-        if (!rawText) throw new Error('빈 응답');
-        return { parsed: JSON.parse(rawText), usedModel: modelId };
+        const fallbackText = parts
+          .filter((p) => typeof p.text === 'string')
+          .map((p) => p.text)
+          .pop()?.trim() || '';
+        const rawText = extractJsonObject(answerText || fallbackText);
+        if (!rawText) {
+          lastError = `${modelId}: 빈 응답`;
+          continue;
+        }
+        try {
+          const parsed = JSON.parse(rawText);
+          state.workingGeminiModel = modelId;
+          return { parsed, usedModel: modelId };
+        } catch (parseErr) {
+          lastError = `${modelId}: JSON 해석 오류(${parseErr.message})`;
+          continue;
+        }
       }
 
       let apiErrMsg = '';
@@ -420,7 +444,6 @@
       }
       lastError = apiErrMsg ? `HTTP ${res.status}: ${apiErrMsg}` : `HTTP ${res.status}`;
 
-      // 키 자체 오류(API_KEY_INVALID)가 아니면 하위 모델로 자동 폴백 시도
       const isInvalidKey = apiErrMsg.toLowerCase().includes('api key not valid');
       if (isInvalidKey || ![400, 403, 404, 429, 500, 503].includes(res.status)) {
         throw new Error(lastError);
@@ -431,8 +454,14 @@
 
   async function organizeWithGemini(memos, apiKey, modelId) {
     const categoryList = CATEGORIES.join(', ');
+    const aliasToId = new Map();
     const memoListText = memos
-      .map((m) => `[${m.id}] ${m.content.replace(/\n/g, ' ')}`)
+      .map((m, idx) => {
+        const alias = `m${idx + 1}`;
+        aliasToId.set(alias, m.id);
+        aliasToId.set(m.id, m.id);
+        return `[${alias}] ${m.content.replace(/\n/g, ' ')}`;
+      })
       .join('\n');
 
     const prompt = [
@@ -444,8 +473,8 @@
       '   - \'성찰\', \'일기\', \'아이디어\'는 \'매일\'이나 \'~만들기\'가 들어가도 절대 체크리스트/투두로 오분류하지 마세요.',
       '2) groups: 내용과 맥락이 통하는 메모끼리 2~6개의 주제 그룹으로 묶고 제목과 한 줄 요약을 작성하세요.',
       '',
-      '반드시 아래 JSON 형식으로만 응답하세요:',
-      '{"groups":[{"themeTitle":"주제 이름","summary":"핵심 요약 한 줄","categoryTag":"대표 분류","memoIDs":["ID1"]}],"classifications":[{"memoID":"ID1","category":"투두리스트"}]}',
+      '반드시 아래 JSON 형식으로만 응답하세요 (memoIDs에는 m1, m2 같은 짧은 ID를 그대로 넣으세요):',
+      '{"groups":[{"themeTitle":"주제 이름","summary":"핵심 요약 한 줄","categoryTag":"대표 분류","memoIDs":["m1"]}],"classifications":[{"memoID":"m1","category":"투두리스트"}]}',
       '',
       '메모 목록:',
       memoListText
@@ -454,8 +483,9 @@
     const { parsed, usedModel } = await callGeminiJSON(prompt, apiKey, modelId, 0.2);
     const classMap = {};
     for (const entry of parsed.classifications || []) {
-      if (entry?.memoID && entry?.category) {
-        classMap[entry.memoID] = entry.category;
+      const resolvedId = aliasToId.get(entry?.memoID);
+      if (resolvedId && entry?.category && CATEGORIES.includes(entry.category)) {
+        classMap[resolvedId] = entry.category;
       }
     }
     for (const memo of memos) {
@@ -469,7 +499,9 @@
       themeTitle: g.themeTitle || '주제 묶음',
       summary: g.summary || '',
       categoryTag: g.categoryTag || '정보·기록',
-      memoIDs: Array.isArray(g.memoIDs) ? g.memoIDs : []
+      memoIDs: Array.isArray(g.memoIDs)
+        ? g.memoIDs.map((id) => aliasToId.get(id)).filter(Boolean)
+        : []
     }));
 
     return { groups, classifications: classMap, usedLocal: false, usedModel };
@@ -522,6 +554,7 @@
     ignoredTodoPhrases: [],
     settings: { ...DEFAULT_SETTINGS },
     geminiKey: '',
+    workingGeminiModel: '',
     clusters: [],
     librarianMode: 'mindMap',
     selectedCategory: '투두리스트',
@@ -1507,11 +1540,12 @@
       </section>
 
       <section class="plain-card settings-group">
-        <h2 class="sys-title" style="margin:0;">데이터 백업 &amp; 기기 간 이동</h2>
+        <h2 class="sys-title" style="margin:0;">앱 공유 &amp; 데이터 백업</h2>
         <div class="sys-label">
-          iOS에서는 Safari와 '홈 화면 추가' 앱의 저장소가 분리됩니다. 백업 파일로 내보낸 뒤 옮겨서 불러올 수 있습니다.
+          다른 사람에게 앱을 공유할 때 내 글자체·크기 세팅만 주소에 담아 전달할 수 있습니다. (내 메모와 API Key는 절대 포함되지 않습니다.)
         </div>
         <div style="display:flex; flex-wrap:wrap; gap:8px;">
+          <button type="button" class="btn-primary" style="padding:7px 14px; font-size:12.5px;" data-action="copy-share-link">내 세팅 포함 공유 링크 복사</button>
           <button type="button" class="btn-secondary" data-action="export-backup">JSON 백업 저장</button>
           <button type="button" class="btn-secondary" data-action="import-backup">백업 불러오기</button>
           <button type="button" class="btn-secondary" data-action="load-sample">예시 기록 채우기</button>
@@ -1641,6 +1675,7 @@
       });
       selGeminiModel?.addEventListener('change', (e) => {
         state.settings.geminiModel = e.target.value;
+        state.workingGeminiModel = '';
         saveSettings();
         showToast('AI 모델을 변경했어요.');
       });
@@ -1776,6 +1811,10 @@
           showToast('글꼴 설정을 기본값으로 되돌렸어요.');
           break;
         }
+        case 'copy-share-link': {
+          copySettingsShareLink();
+          break;
+        }
         case 'export-backup': {
           exportBackupJson();
           break;
@@ -1817,12 +1856,62 @@
 
   // MARK: - Boot
 
+  function copySettingsShareLink() {
+    const url = new URL(window.location.href.split('?')[0]);
+    url.searchParams.set('sf', state.settings.systemFontId);
+    url.searchParams.set('ss', String(state.settings.systemFontSize));
+    url.searchParams.set('wf', state.settings.writingFontId);
+    url.searchParams.set('ws', String(state.settings.writingFontSize));
+    url.searchParams.set('gm', state.settings.geminiModel);
+    const shareUrl = url.toString();
+
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(shareUrl)
+        .then(() => showToast('내 세팅이 담긴 공유 링크를 복사했어요!'))
+        .catch(() => prompt('아래 링크를 복사해 공유하세요:', shareUrl));
+    } else {
+      prompt('아래 링크를 복사해 공유하세요:', shareUrl);
+    }
+  }
+
   function init() {
     loadState();
+
+    const params = new URLSearchParams(window.location.search);
+    let appliedSharedSettings = false;
+    const sf = params.get('sf');
+    const ss = Number(params.get('ss'));
+    const wf = params.get('wf');
+    const ws = Number(params.get('ws'));
+    const gm = params.get('gm');
+
+    if (sf && FONT_OPTIONS.some((f) => f.id === sf)) {
+      state.settings.systemFontId = sf;
+      appliedSharedSettings = true;
+    }
+    if (ss >= 11 && ss <= 20) {
+      state.settings.systemFontSize = ss;
+      appliedSharedSettings = true;
+    }
+    if (wf && FONT_OPTIONS.some((f) => f.id === wf)) {
+      state.settings.writingFontId = wf;
+      appliedSharedSettings = true;
+    }
+    if (ws >= 11 && ws <= 20) {
+      state.settings.writingFontSize = ws;
+      appliedSharedSettings = true;
+    }
+    if (gm && GEMINI_MODELS.some((m) => m.id === gm)) {
+      state.settings.geminiModel = gm;
+      appliedSharedSettings = true;
+    }
+    if (appliedSharedSettings) {
+      saveSettings();
+    }
+
     applyTypographyVars();
     bindGlobalEvents();
 
-    const params = new URLSearchParams(window.location.search);
     if (params.get('compose') === '1') {
       state.activeTab = 'today';
       state.pendingFocusComposer = true;
