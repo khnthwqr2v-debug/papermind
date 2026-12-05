@@ -50,11 +50,24 @@ button, input, textarea, select {
 .app-shell {
   max-width: 560px;
   margin: 0 auto;
-  min-height: 100dvh;
+  min-height: var(--app-height, 100dvh);
   display: flex;
   flex-direction: column;
   background-color: var(--bg);
   position: relative;
+}
+
+body.is-composing .tab-bar {
+  display: none;
+}
+
+body.is-composing .main-content {
+  padding-bottom: 12px;
+}
+
+body.is-composing .composer-dock {
+  bottom: 6px;
+  padding-top: 6px;
 }
 
 @media (min-width: 640px) {
@@ -198,41 +211,57 @@ button, input, textarea, select {
 }
 
 .composer-card {
-  padding: 10px 12px;
+  padding: 9px 11px;
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: 6px;
 }
 
-.composer-head {
+.composer-inline-row {
   display: flex;
-  align-items: baseline;
-  justify-content: space-between;
+  align-items: flex-end;
   gap: 8px;
 }
 
-.composer-date {
-  font-size: calc(var(--sys-size) - 2.5px);
-  color: var(--ink-sub);
-  white-space: nowrap;
-}
-
 .composer-textarea {
-  width: 100%;
-  min-height: 46px;
-  max-height: 135px;
-  resize: vertical;
+  flex: 1;
+  min-width: 0;
+  min-height: 42px;
+  max-height: 128px;
+  resize: none;
   border: 1px solid rgba(224, 215, 198, 0.85);
-  border-radius: 11px;
+  border-radius: 12px;
   background-color: rgba(249, 246, 240, 0.65);
   padding: 9px 11px;
   font-family: var(--write-font);
   /* Minimum 16px prevents iOS Safari from zooming in on focus */
   font-size: max(16px, var(--write-size));
-  line-height: 1.48;
+  line-height: 1.45;
   color: var(--ink);
   outline: none;
   transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.composer-submit-btn {
+  padding: 9px 16px;
+  min-height: 40px;
+}
+
+.composer-mode-btn {
+  border: none;
+  background: transparent;
+  color: var(--ink-sub);
+  font-size: calc(var(--sys-size) - 3px);
+  font-weight: 600;
+  padding: 2px 6px;
+  border-radius: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.composer-mode-btn:hover {
+  background-color: rgba(44, 42, 41, 0.06);
 }
 
 .composer-textarea:focus {

@@ -68,7 +68,8 @@
     systemFontSize: 14,
     writingFontId: 'system-sans',
     writingFontSize: 14,
-    geminiModel: 'gemini-4-hydrogen'
+    geminiModel: 'gemini-4-hydrogen',
+    enterToSubmit: true
   };
 
   const GEMINI_MODELS = [
@@ -751,6 +752,11 @@
 
     state.memos.push(memo);
     state.draftText = '';
+    document.body.classList.remove('is-composing');
+    document.documentElement.style.removeProperty('--app-height');
+    if (document.activeElement && typeof document.activeElement.blur === 'function') {
+      document.activeElement.blur();
+    }
     saveMemos();
     render();
     window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'smooth' });
@@ -1204,18 +1210,23 @@
       `;
     }
 
+    const enterModeLabel = state.settings.enterToSubmit ? '엔터: 바로 기록' : '엔터: 줄바꿈';
     const composerHtml = `
       <div class="composer-dock">
         <section class="paper-surface composer-card">
-          <textarea
-            id="composer-input"
-            class="composer-textarea"
-            rows="2"
-            placeholder="오늘의 종이에 이어서 적기... (아무 주제나 편하게)"
-          >${escapeHtml(state.draftText)}</textarea>
+          <div class="composer-inline-row">
+            <textarea
+              id="composer-input"
+              class="composer-textarea"
+              rows="1"
+              enterkeyhint="${state.settings.enterToSubmit ? 'send' : 'enter'}"
+              placeholder="오늘의 종이에 이어서 적기..."
+            >${escapeHtml(state.draftText)}</textarea>
+            <button type="button" id="btn-submit-memo" class="btn-primary composer-submit-btn" ${state.draftText.trim() ? '' : 'disabled'}>기록</button>
+          </div>
           <div class="composer-foot">
             <span class="composer-hint">${escapeHtml(formatKoreanDate(new Date()))} · 오늘의 종이 아래로 차곡차곡 이어집니다</span>
-            <button type="button" id="btn-submit-memo" class="btn-primary" ${state.draftText.trim() ? '' : 'disabled'}>기록</button>
+            <button type="button" id="btn-toggle-enter-mode" class="composer-mode-btn" data-action="toggle-enter-mode">${enterModeLabel}</button>
           </div>
         </section>
       </div>
@@ -1659,27 +1670,91 @@
     if (state.activeTab === 'today') {
       const comp = document.getElementById('composer-input');
       const submitBtn = document.getElementById('btn-submit-memo');
+      const enterModeBtn = document.getElementById('btn-toggle-enter-mode');
+
+      const autoResizeComposer = () => {
+        if (!comp) return;
+        comp.style.height = 'auto';
+        comp.style.height = Math.min(128, Math.max(42, comp.scrollHeight)) + 'px';
+      };
+
       if (comp) {
+        let pendingEnterSubmit = false;
+        let blurTimer = null;
+
+        autoResizeComposer();
+
+        comp.addEventListener('focus', () => {
+          clearTimeout(blurTimer);
+          document.body.classList.add('is-composing');
+          syncViewportHeight();
+        });
+
+        comp.addEventListener('blur', () => {
+          clearTimeout(blurTimer);
+          blurTimer = setTimeout(() => {
+            document.body.classList.remove('is-composing');
+            document.documentElement.style.removeProperty('--app-height');
+          }, 180);
+        });
+
         comp.addEventListener('input', (e) => {
           state.draftText = e.target.value;
           if (submitBtn) submitBtn.disabled = !state.draftText.trim();
+          autoResizeComposer();
         });
+
         comp.addEventListener('keydown', (e) => {
-          if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && state.draftText.trim()) {
-            e.preventDefault();
-            addMemo(state.draftText);
+          if (e.key === 'Enter' && !e.shiftKey) {
+            if (state.settings.enterToSubmit || e.metaKey || e.ctrlKey) {
+              if (e.isComposing || e.keyCode === 229) {
+                pendingEnterSubmit = true;
+                return;
+              }
+              if (comp.value.trim()) {
+                e.preventDefault();
+                addMemo(comp.value);
+              }
+            }
           }
         });
+
+        comp.addEventListener('compositionend', () => {
+          if (pendingEnterSubmit) {
+            pendingEnterSubmit = false;
+            setTimeout(() => {
+              if (comp.value.trim()) {
+                addMemo(comp.value);
+              }
+            }, 0);
+          }
+        });
+
         if (state.pendingFocusComposer) {
           state.pendingFocusComposer = false;
           setTimeout(() => comp.focus(), 60);
         }
       }
+
       if (submitBtn) {
+        submitBtn.addEventListener('pointerdown', (e) => {
+          e.preventDefault();
+        });
         submitBtn.addEventListener('click', () => {
-          addMemo(state.draftText);
+          if (comp?.value.trim()) {
+            addMemo(comp.value);
+          }
         });
       }
+
+      if (enterModeBtn) {
+        enterModeBtn.addEventListener('pointerdown', (e) => {
+          e.preventDefault();
+        });
+      }
+    } else {
+      document.body.classList.remove('is-composing');
+      document.documentElement.style.removeProperty('--app-height');
     }
 
     if (state.editingMemoID) {
@@ -1767,6 +1842,20 @@
           const comp = document.getElementById('composer-input');
           comp?.focus();
           comp?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          break;
+        }
+        case 'toggle-enter-mode': {
+          state.settings.enterToSubmit = !state.settings.enterToSubmit;
+          saveSettings();
+          const compEl = document.getElementById('composer-input');
+          const modeEl = document.getElementById('btn-toggle-enter-mode');
+          if (compEl) {
+            compEl.setAttribute('enterkeyhint', state.settings.enterToSubmit ? 'send' : 'enter');
+          }
+          if (modeEl) {
+            modeEl.textContent = state.settings.enterToSubmit ? '엔터: 바로 기록' : '엔터: 줄바꿈';
+          }
+          showToast(state.settings.enterToSubmit ? '이제 키보드 엔터로 바로 기록해요.' : '이제 엔터로 줄바꿈해요.');
           break;
         }
         case 'toggle-sheet-checks-collapse': {
@@ -1911,6 +2000,18 @@
     });
 
     setInterval(checkDayRollover, 30000);
+
+    if (window.visualViewport) {
+      window.visualViewport.addEventListener('resize', syncViewportHeight);
+    }
+  }
+
+  function syncViewportHeight() {
+    if (document.body.classList.contains('is-composing') && window.visualViewport) {
+      document.documentElement.style.setProperty('--app-height', `${window.visualViewport.height}px`);
+    } else {
+      document.documentElement.style.removeProperty('--app-height');
+    }
   }
 
   // MARK: - Boot

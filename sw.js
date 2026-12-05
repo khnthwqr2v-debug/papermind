@@ -1,4 +1,4 @@
-const CACHE_NAME = 'oneul-han-jang-v9';
+const CACHE_NAME = 'oneul-han-jang-v10';
 const ASSETS = [
   './',
   './index.html',
