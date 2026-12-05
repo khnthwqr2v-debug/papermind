@@ -758,7 +758,11 @@
     }
     saveMemos();
     render();
-    window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'smooth' });
+    const mainEl = document.getElementById('main-content');
+    if (mainEl) {
+      mainEl.scrollTo({ top: mainEl.scrollHeight, behavior: 'smooth' });
+      setTimeout(updateScrollTopButton, 120);
+    }
 
     if (state.geminiKey.trim()) {
       analyzeMemoWithGemini(cleaned, state.geminiKey.trim(), state.ignoredTodoPhrases, state.settings.geminiModel).then((analysis) => {
@@ -888,7 +892,7 @@
     memo.lastViewedAt = new Date().toISOString();
     saveMemos();
     render();
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    document.getElementById('main-content')?.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
   async function runLibrarianClustering() {
@@ -1189,29 +1193,30 @@
   function renderTodayView() {
     const todayEntries = state.memos.filter((m) => isToday(m.createdAt));
 
-    let sheetHtml = '';
     if (todayEntries.length > 0) {
-      sheetHtml = renderDailyPaperSheet(todayEntries, {
+      return renderDailyPaperSheet(todayEntries, {
         date: new Date(),
         titleOverride: '오늘의 종이'
       });
-    } else {
-      const sampleAction =
-        state.memos.length === 0
-          ? `<button type="button" class="btn-secondary" style="margin-top:6px;" data-action="load-sample">예시 기록 체험하기</button>`
-          : '';
-      sheetHtml = `
-        <section class="plain-card empty-card">
-          <div class="empty-title">오늘의 종이가 아직 비어 있어요</div>
-          <div class="empty-sub">아래 입력 칸에 한 줄 적고 '기록'을 누르면 오늘의 종이 한 장에 차례대로 이어집니다.</div>
-          ${sampleAction}
-        </section>
-      `;
     }
+    const sampleAction =
+      state.memos.length === 0
+        ? `<button type="button" class="btn-secondary" style="margin-top:6px;" data-action="load-sample">예시 기록 체험하기</button>`
+        : '';
+    return `
+      <section class="plain-card empty-card">
+        <div class="empty-title">오늘의 종이가 아직 비어 있어요</div>
+        <div class="empty-sub">아래 입력 칸에 한 줄 적고 '기록'을 누르면 오늘의 종이 한 장에 차례대로 이어집니다.</div>
+        ${sampleAction}
+      </section>
+    `;
+  }
 
+  function renderTodayComposerSlot() {
+    const todayEntries = state.memos.filter((m) => isToday(m.createdAt));
     const scrollTopHtml = todayEntries.length > 0
       ? `
-        <div class="scroll-top-row">
+        <div id="scroll-top-row" class="scroll-top-row is-hidden">
           <button type="button" class="scroll-top-mini" data-action="scroll-to-top" aria-label="맨 위로 올라가기" title="맨 위로">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="M6 11l6-6 6 6"/></svg>
           </button>
@@ -1219,7 +1224,7 @@
       `
       : '';
 
-    const composerHtml = `
+    return `
       <div class="composer-dock">
         ${scrollTopHtml}
         <section class="paper-surface composer-card">
@@ -1239,8 +1244,6 @@
         </section>
       </div>
     `;
-
-    return sheetHtml + composerHtml;
   }
 
   function renderAllRecordsView() {
@@ -1636,6 +1639,7 @@
   function render() {
     const titleEl = document.getElementById('nav-title');
     const mainEl = document.getElementById('main-content');
+    const composerSlotEl = document.getElementById('bottom-composer-slot');
     const topActionsEl = document.getElementById('top-actions');
 
     const titleMap = {
@@ -1674,6 +1678,10 @@
     else if (state.activeTab === 'settings') html = renderSettingsView();
 
     mainEl.innerHTML = html;
+    if (composerSlotEl) {
+      composerSlotEl.innerHTML = state.activeTab === 'today' ? renderTodayComposerSlot() : '';
+    }
+    updateScrollTopButton();
 
     if (state.activeTab === 'today') {
       const comp = document.getElementById('composer-input');
@@ -1704,6 +1712,7 @@
           blurTimer = setTimeout(() => {
             document.body.classList.remove('is-composing');
             document.documentElement.style.removeProperty('--app-height');
+            updateScrollTopButton();
           }, 180);
         });
 
@@ -1813,9 +1822,11 @@
           state.selectedDayKey = state.selectedDayKey || toDayKey(new Date());
         }
         render();
-        window.scrollTo({ top: 0 });
+        document.getElementById('main-content')?.scrollTo({ top: 0 });
       });
     });
+
+    document.getElementById('main-content')?.addEventListener('scroll', updateScrollTopButton, { passive: true });
 
     document.getElementById('app-shell').addEventListener('click', (e) => {
       const target = e.target.closest('[data-action]');
@@ -1828,11 +1839,10 @@
         case 'focus-composer': {
           const comp = document.getElementById('composer-input');
           comp?.focus();
-          comp?.scrollIntoView({ behavior: 'smooth', block: 'center' });
           break;
         }
         case 'scroll-to-top': {
-          window.scrollTo({ top: 0, behavior: 'smooth' });
+          document.getElementById('main-content')?.scrollTo({ top: 0, behavior: 'smooth' });
           break;
         }
         case 'toggle-sheet-checks-collapse': {
@@ -1988,8 +1998,16 @@
     }
 
     document.querySelector('.brand-lockup')?.addEventListener('click', () => {
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      document.getElementById('main-content')?.scrollTo({ top: 0, behavior: 'smooth' });
     });
+  }
+
+  function updateScrollTopButton() {
+    const row = document.getElementById('scroll-top-row');
+    const mainEl = document.getElementById('main-content');
+    if (!row || !mainEl) return;
+    const isScrolledDown = mainEl.scrollTop > 36;
+    row.classList.toggle('is-hidden', !isScrolledDown);
   }
 
   function syncViewportHeight() {
@@ -2003,10 +2021,11 @@
   function scrollComposerAboveKeyboard() {
     if (!document.body.classList.contains('is-composing')) return;
     syncViewportHeight();
-    const dock = document.querySelector('.composer-dock');
-    const comp = document.getElementById('composer-input');
-    window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'auto' });
-    (dock || comp)?.scrollIntoView({ block: 'end' });
+    window.scrollTo(0, 0);
+    const mainEl = document.getElementById('main-content');
+    if (mainEl) {
+      mainEl.scrollTop = mainEl.scrollHeight;
+    }
   }
 
   // MARK: - Boot

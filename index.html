@@ -18,7 +18,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Gowun+Batang:wght@400;700&family=Gowun+Dodum&family=Hahmlet:wght@400;600&family=Noto+Sans+KR:wght@400;500;700&family=Noto+Serif+KR:wght@400;600&display=swap" rel="stylesheet" />
 
-  <link rel="stylesheet" href="./styles.css?v=12" />
+  <link rel="stylesheet" href="./styles.css?v=13" />
 </head>
 <body>
   <div id="app-shell" class="app-shell">
@@ -35,6 +35,9 @@
 
     <!-- Main Scrollable Feed -->
     <main id="main-content" class="main-content" aria-live="polite"></main>
+
+    <!-- Fixed Bottom Composer Slot (Today tab only) -->
+    <div id="bottom-composer-slot" class="composer-slot"></div>
 
     <!-- Toast Banner -->
     <div id="toast-banner" class="toast-banner hidden" role="status"></div>
@@ -78,6 +81,6 @@
   <!-- Hidden file input for JSON restore -->
   <input id="import-file-input" type="file" accept="application/json,.json" hidden />
 
-  <script src="./app.js?v=12" defer></script>
+  <script src="./app.js?v=13" defer></script>
 </body>
 </html>
