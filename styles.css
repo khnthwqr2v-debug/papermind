@@ -327,6 +327,13 @@ button, input, textarea, select {
   color: var(--accent);
 }
 
+.check-item-wrap {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 6px;
+}
+
 .check-row {
   display: flex;
   align-items: flex-start;
@@ -335,8 +342,26 @@ button, input, textarea, select {
   border: none;
   padding: 2px 0;
   text-align: left;
-  width: 100%;
+  flex: 1;
+  min-width: 0;
   cursor: pointer;
+}
+
+.check-dismiss-btn {
+  border: none;
+  background: transparent;
+  color: rgba(115, 110, 102, 0.65);
+  font-size: 15px;
+  line-height: 1;
+  padding: 2px 5px;
+  border-radius: 6px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.check-dismiss-btn:hover {
+  color: var(--accent);
+  background-color: var(--accent-soft);
 }
 
 .check-circle {

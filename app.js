@@ -5,7 +5,8 @@
     memos: 'papermind_web_memos_v1',
     settings: 'papermind_web_settings_v1',
     geminiKey: 'papermind_web_gemini_key_v1',
-    clusters: 'papermind_web_clusters_v1'
+    clusters: 'papermind_web_clusters_v1',
+    ignoredTodos: 'papermind_web_ignored_todos_v1'
   };
 
   const CATEGORIES = [
@@ -218,7 +219,13 @@
       const lastWord = words[words.length - 1] || clause;
       if (this.nonTodoNouns.has(lastWord)) return false;
 
-      if (this.actionSuffixes.some((sfx) => clause.endsWith(sfx) || clause.includes(sfx + ' '))) {
+      // 서술·설명·전치 어미로 끝나는 문장('~베타 테스트로', '~만들었다', '~좋은')은 할 일로 오인식하지 않음
+      const nonActionEndings = ['로', '으로', '에서', '에게', '부터', '까지', '보다', '처럼', '만큼', '전', '후', '위해', '다', '요', '네', '군', '구나', '듯'];
+      if (nonActionEndings.some((end) => lastWord.endsWith(end)) && !this.actionSuffixes.some((sfx) => clause.endsWith(sfx))) {
+        return false;
+      }
+
+      if (this.actionSuffixes.some((sfx) => clause.endsWith(sfx))) {
         return true;
       }
 
@@ -229,7 +236,7 @@
       return false;
     },
 
-    extractChecklists(text) {
+    extractChecklists(text, ignoredSet = null) {
       const segments = String(text || '')
         .split(/[\n.!?,;·]+/)
         .map((s) => this.cleanLeadingMarker(s))
@@ -241,12 +248,14 @@
       for (const seg of segments) {
         const trimmed = seg.replace(/^[~\u2026\s]+|[~\u2026\s]+$/g, '');
         if (!trimmed || seen.has(trimmed)) continue;
+        if (ignoredSet && ignoredSet.has(trimmed)) continue;
         if (this.isActionClause(trimmed)) {
           seen.add(trimmed);
           items.push({
             id: generateId(),
             title: trimmed,
-            isCompleted: false
+            isCompleted: false,
+            source: 'local'
           });
         }
       }
@@ -418,12 +427,23 @@
     return { groups, classifications: classMap, usedLocal: false };
   }
 
-  async function proofreadWithGemini(text, apiKey) {
+  async function analyzeMemoWithGemini(text, apiKey, ignoredPhrases = []) {
     if (!apiKey) return null;
+    const categoryList = CATEGORIES.join(', ');
+    const ignoredSection = ignoredPhrases.length
+      ? `\n사용자가 '할 일이 아니다'라고 직접 제외했던 표현 예시 (비슷한 어조는 할 일로 뽑지 마세요):\n- ${ignoredPhrases.slice(-15).join('\n- ')}\n`
+      : '';
+
     const prompt = [
-      '다음 한국어 메모의 맞춤법과 띄어쓰기만 자연스럽게 고쳐 주세요.',
-      '원래 의미, 말투, 끝맺음(\'~하기\', \'~사기\' 등), 줄바꿈은 절대 바꾸지 마세요.',
-      '설명이나 따옴표 없이 교정된 본문 텍스트만 출력하세요.',
+      '다음 한국어 메모를 분석해 JSON으로 응답하세요.',
+      '1) proofreadText: 맞춤법과 띄어쓰기만 자연스럽게 고친 본문 (말투, 끝맺음, 줄바꿈은 그대로 유지)',
+      `2) category: 다음 분류 중 가장 어울리는 하나 [${categoryList}]`,
+      '3) todos: 사용자가 실제로 나중에 해야 할 행동/준비물/할 일 항목만 문자열 배열로 추출하세요.',
+      '   - 단순 감상, 일기, 과거에 이미 한 일("만들었다"), 상황 설명("베타 테스트로", "조합으로"), 아이디어/다짐은 절대 todos에 넣지 마세요.',
+      '   - 할 일이 없으면 빈 배열 []을 반환하세요.',
+      ignoredSection,
+      '반드시 JSON 객체로만 출력:',
+      '{"proofreadText":"...","category":"...","todos":["..."]}',
       '',
       '원문:',
       text
@@ -437,14 +457,27 @@
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             contents: [{ parts: [{ text: prompt }] }],
-            generationConfig: { temperature: 0.1 }
+            generationConfig: {
+              temperature: 0.1,
+              responseMimeType: 'application/json'
+            }
           })
         }
       );
       if (!res.ok) return null;
       const data = await res.json();
-      const corrected = data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
-      return corrected || null;
+      const raw = data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      return {
+        proofreadText: typeof parsed.proofreadText === 'string' && parsed.proofreadText.trim()
+          ? parsed.proofreadText.trim()
+          : text,
+        category: CATEGORIES.includes(parsed.category) ? parsed.category : null,
+        todos: Array.isArray(parsed.todos)
+          ? parsed.todos.map((t) => String(t).trim()).filter(Boolean)
+          : null
+      };
     } catch {
       return null;
     }
@@ -456,6 +489,7 @@
     activeTab: 'today',
     draftText: '',
     memos: [],
+    ignoredTodoPhrases: [],
     settings: { ...DEFAULT_SETTINGS },
     geminiKey: '',
     clusters: [],
@@ -491,6 +525,18 @@
   }
 
   function loadState() {
+    try {
+      const rawIgnored = safeGet(STORAGE_KEYS.ignoredTodos);
+      if (rawIgnored) {
+        const parsed = JSON.parse(rawIgnored);
+        if (Array.isArray(parsed)) {
+          state.ignoredTodoPhrases = parsed.map(String);
+        }
+      }
+    } catch {
+      state.ignoredTodoPhrases = [];
+    }
+
     try {
       const rawMemos = safeGet(STORAGE_KEYS.memos);
       if (rawMemos) {
@@ -529,22 +575,36 @@
 
   function normalizeMemo(m) {
     const content = String(m.content || '');
-    const checklists = Array.isArray(m.checklistItems)
+    const ignoredSet = new Set(state.ignoredTodoPhrases);
+    let checklists = Array.isArray(m.checklistItems)
       ? m.checklistItems.map((c) => ({
           id: c.id || generateId(),
           title: String(c.title || ''),
-          isCompleted: Boolean(c.isCompleted)
+          isCompleted: Boolean(c.isCompleted),
+          source: c.source || 'local'
         }))
-      : ActionParser.extractChecklists(content);
-    const cat = m.internalCategory || m.aiCategory || MemoClassifier.classify(content, checklists);
+      : ActionParser.extractChecklists(content, ignoredSet);
+
+    // 이전 v1 규칙으로 잘못 잡힌 미완료 항목("~만들기 전 베타 테스트로" 등) 자동 정리
+    if (!m.migratedV2) {
+      checklists = checklists.filter((c) => {
+        if (c.isCompleted || c.source === 'gemini') return true;
+        if (ignoredSet.has(c.title)) return false;
+        return ActionParser.isActionClause(c.title);
+      });
+    }
+
+    const fallbackCat = MemoClassifier.classify(content, checklists);
+    const cat = !m.migratedV2 ? fallbackCat : (m.internalCategory || m.aiCategory || fallbackCat);
     return {
       id: m.id || generateId(),
       content,
       createdAt: m.createdAt || new Date().toISOString(),
       lastViewedAt: m.lastViewedAt || m.createdAt || new Date().toISOString(),
-      aiCategory: m.aiCategory || cat,
+      aiCategory: !m.migratedV2 ? fallbackCat : (m.aiCategory || cat),
       internalCategory: cat,
-      checklistItems: checklists
+      checklistItems: checklists,
+      migratedV2: true
     };
   }
 
@@ -606,7 +666,8 @@
     if (!cleaned) return;
 
     const now = customDate ? new Date(customDate) : new Date();
-    const checklists = ActionParser.extractChecklists(cleaned);
+    const ignoredSet = new Set(state.ignoredTodoPhrases);
+    const checklists = ActionParser.extractChecklists(cleaned, ignoredSet);
     const category = MemoClassifier.classify(cleaned, checklists);
     const memoId = generateId();
 
@@ -617,7 +678,8 @@
       lastViewedAt: now.toISOString(),
       aiCategory: category,
       internalCategory: category,
-      checklistItems: checklists
+      checklistItems: checklists,
+      migratedV2: true
     };
 
     state.memos.push(memo);
@@ -626,19 +688,36 @@
     render();
 
     if (state.geminiKey.trim()) {
-      proofreadWithGemini(cleaned, state.geminiKey.trim()).then((polished) => {
-        if (polished && polished !== cleaned) {
-          const target = state.memos.find((m) => m.id === memoId);
-          if (target) {
-            target.content = polished;
-            target.checklistItems = ActionParser.extractChecklists(polished);
-            const recat = MemoClassifier.classify(polished, target.checklistItems);
-            target.internalCategory = recat;
-            target.aiCategory = recat;
-            saveMemos();
-            render();
-            showToast('AI가 문맥과 맞춤법을 다듬었어요.');
-          }
+      analyzeMemoWithGemini(cleaned, state.geminiKey.trim(), state.ignoredTodoPhrases).then((analysis) => {
+        if (!analysis) return;
+        const target = state.memos.find((m) => m.id === memoId);
+        if (!target) return;
+
+        let changed = false;
+        if (analysis.proofreadText && analysis.proofreadText !== target.content) {
+          target.content = analysis.proofreadText;
+          changed = true;
+        }
+        if (Array.isArray(analysis.todos)) {
+          const prevDone = new Map(target.checklistItems.map((c) => [c.title, c.isCompleted]));
+          const filtered = analysis.todos.filter((t) => !ignoredSet.has(t));
+          target.checklistItems = filtered.map((t) => ({
+            id: generateId(),
+            title: t,
+            isCompleted: prevDone.get(t) || false,
+            source: 'gemini'
+          }));
+          changed = true;
+        }
+        if (analysis.category) {
+          target.internalCategory = analysis.category;
+          target.aiCategory = analysis.category;
+          changed = true;
+        }
+        if (changed) {
+          saveMemos();
+          render();
+          showToast('Gemini AI가 문맥과 할 일을 정확히 정리했어요.');
         }
       });
     }
@@ -651,8 +730,9 @@
     const memo = state.memos.find((m) => m.id === memoId);
     if (!memo) return;
 
+    const ignoredSet = new Set(state.ignoredTodoPhrases);
     const prevMap = new Map(memo.checklistItems.map((i) => [i.title, i.isCompleted]));
-    const nextItems = ActionParser.extractChecklists(cleaned).map((item) => ({
+    const nextItems = ActionParser.extractChecklists(cleaned, ignoredSet).map((item) => ({
       ...item,
       isCompleted: prevMap.get(item.title) || false
     }));
@@ -688,6 +768,29 @@
     memo.lastViewedAt = new Date().toISOString();
     saveMemos();
     render();
+  }
+
+  function dismissChecklistItem(memoId, itemId) {
+    const memo = state.memos.find((m) => m.id === memoId);
+    if (!memo) return;
+    const item = memo.checklistItems.find((i) => i.id === itemId);
+    if (!item) return;
+
+    if (item.title && !state.ignoredTodoPhrases.includes(item.title)) {
+      state.ignoredTodoPhrases.push(item.title);
+      if (state.ignoredTodoPhrases.length > 60) {
+        state.ignoredTodoPhrases = state.ignoredTodoPhrases.slice(-60);
+      }
+      safeSet(STORAGE_KEYS.ignoredTodos, JSON.stringify(state.ignoredTodoPhrases));
+    }
+
+    memo.checklistItems = memo.checklistItems.filter((i) => i.id !== itemId);
+    const recat = MemoClassifier.classify(memo.content, memo.checklistItems);
+    memo.internalCategory = recat;
+    memo.aiCategory = recat;
+    saveMemos();
+    render();
+    showToast('할 일에서 빼고 다음부터 참고할게요.');
   }
 
   function markMemoReviewed(memoId) {
@@ -889,10 +992,13 @@
           ${checklists
             .map(
               ({ memoId, item }) => `
-              <button type="button" class="check-row ${item.isCompleted ? 'done' : ''}" data-action="toggle-check" data-memo-id="${escapeHtml(memoId)}" data-item-id="${escapeHtml(item.id)}">
-                <span class="check-circle">${item.isCompleted ? '✓' : ''}</span>
-                <span class="check-text">${escapeHtml(item.title)}</span>
-              </button>
+              <div class="check-item-wrap">
+                <button type="button" class="check-row ${item.isCompleted ? 'done' : ''}" data-action="toggle-check" data-memo-id="${escapeHtml(memoId)}" data-item-id="${escapeHtml(item.id)}">
+                  <span class="check-circle">${item.isCompleted ? '✓' : ''}</span>
+                  <span class="check-text">${escapeHtml(item.title)}</span>
+                </button>
+                <button type="button" class="check-dismiss-btn" title="할 일 아님 (제외)" aria-label="챙길 일에서 제외" data-action="dismiss-check" data-memo-id="${escapeHtml(memoId)}" data-item-id="${escapeHtml(item.id)}">×</button>
+              </div>
             `
             )
             .join('')}
@@ -1484,6 +1590,10 @@
         }
         case 'toggle-check': {
           toggleChecklistItem(memoId, target.dataset.itemId);
+          break;
+        }
+        case 'dismiss-check': {
+          dismissChecklistItem(memoId, target.dataset.itemId);
           break;
         }
         case 'start-edit': {
