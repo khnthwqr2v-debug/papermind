@@ -1,0 +1,1628 @@
+(() => {
+  'use strict';
+
+  const STORAGE_KEYS = {
+    memos: 'papermind_web_memos_v1',
+    settings: 'papermind_web_settings_v1',
+    geminiKey: 'papermind_web_gemini_key_v1',
+    clusters: 'papermind_web_clusters_v1'
+  };
+
+  const CATEGORIES = [
+    '투두리스트',
+    '체크리스트',
+    '아이디어',
+    '성찰',
+    '일기',
+    '잡생각',
+    '정보·기록',
+    '관계·약속'
+  ];
+
+  const FONT_OPTIONS = [
+    {
+      id: 'system-sans',
+      label: '시스템 기본 (산세리프)',
+      stack: '-apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif'
+    },
+    {
+      id: 'system-rounded',
+      label: '부드러운 둥근체 (Rounded)',
+      stack: '"ui-rounded", "SF Pro Rounded", "Gowun Dodum", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif'
+    },
+    {
+      id: 'gowun-dodum',
+      label: '고운 돋움 (손글씨 느낌)',
+      stack: '"Gowun Dodum", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif'
+    },
+    {
+      id: 'noto-sans',
+      label: '본고딕 (Noto Sans KR)',
+      stack: '"Noto Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif'
+    },
+    {
+      id: 'gowun-batang',
+      label: '고운 바탕 (부드러운 명조)',
+      stack: '"Gowun Batang", "AppleMyungjo", "Noto Serif KR", serif'
+    },
+    {
+      id: 'noto-serif',
+      label: '본명조 (Noto Serif KR)',
+      stack: '"Noto Serif KR", "AppleMyungjo", Georgia, serif'
+    },
+    {
+      id: 'hahmlet',
+      label: '함렛 (단정한 책 본문체)',
+      stack: '"Hahmlet", "Noto Serif KR", serif'
+    },
+    {
+      id: 'system-mono',
+      label: '고정폭 (Monospace)',
+      stack: 'ui-monospace, "SF Mono", Menlo, Consolas, monospace'
+    }
+  ];
+
+  const DEFAULT_SETTINGS = {
+    systemFontId: 'system-sans',
+    systemFontSize: 14,
+    writingFontId: 'system-sans',
+    writingFontSize: 14
+  };
+
+  // MARK: - Utilities
+
+  function generateId() {
+    if (typeof crypto !== 'undefined' && crypto.randomUUID) {
+      return crypto.randomUUID();
+    }
+    return 'id-' + Math.random().toString(36).slice(2, 10) + '-' + Date.now().toString(36);
+  }
+
+  function escapeHtml(str) {
+    return String(str ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function toDayKey(dateInput) {
+    const d = new Date(dateInput);
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+  }
+
+  function parseDayKey(key) {
+    const [y, m, d] = key.split('-').map(Number);
+    return new Date(y, m - 1, d);
+  }
+
+  function isSameDay(a, b) {
+    return toDayKey(a) === toDayKey(b);
+  }
+
+  function isToday(dateInput) {
+    return toDayKey(dateInput) === toDayKey(new Date());
+  }
+
+  function daysBetween(olderDate, newerDate) {
+    const d1 = new Date(olderDate);
+    const d2 = new Date(newerDate);
+    d1.setHours(0, 0, 0, 0);
+    d2.setHours(0, 0, 0, 0);
+    return Math.floor((d2.getTime() - d1.getTime()) / (1000 * 60 * 60 * 24));
+  }
+
+  function formatKoreanDate(dateInput, includeYear = false) {
+    const d = new Date(dateInput);
+    const weekdays = ['일', '월', '화', '수', '목', '금', '토'];
+    const wd = weekdays[d.getDay()];
+    const m = d.getMonth() + 1;
+    const day = d.getDate();
+    if (includeYear) {
+      return `${d.getFullYear()}년 ${m}월 ${day}일 (${wd})`;
+    }
+    return `${m}월 ${day}일 (${wd})`;
+  }
+
+  function formatKoreanTime(dateInput) {
+    const d = new Date(dateInput);
+    return d.toLocaleTimeString('ko-KR', { hour: 'numeric', minute: '2-digit' });
+  }
+
+  // MARK: - Korean Spell Helper
+
+  const KoreanSpellHelper = {
+    replacements: [
+      ['챙겨먹기', '챙겨 먹기'],
+      ['사오 기', '사오기'],
+      ['할수있', '할 수 있'],
+      ['할수없', '할 수 없'],
+      ['할수 ', '할 수 '],
+      ['할꺼', '할 거'],
+      ['될꺼', '될 거'],
+      ['갈꺼', '갈 거'],
+      ['볼꺼', '볼 거'],
+      ['먹을꺼', '먹을 거'],
+      ['안되 ', '안 돼 '],
+      ['안돼요', '안 돼요'],
+      ['안되요', '안 돼요'],
+      ['됬', '됐'],
+      ['몇일', '며칠'],
+      ['어의없', '어이없'],
+      ['금새', '금세'],
+      ['오랫만에', '오랜만에'],
+      ['어떡해 해야', '어떻게 해야'],
+      ['웬지', '왠지'],
+      ['부딪히', '부딪치'],
+      ['바램', '바람']
+    ],
+    quickFix(text) {
+      const lines = String(text || '').split(/\r?\n/).map((line) => {
+        let res = line.trim().replace(/ {2,}/g, ' ');
+        for (const [wrong, right] of this.replacements) {
+          res = res.split(wrong).join(right);
+        }
+        return res;
+      });
+      return lines.join('\n').trim();
+    }
+  };
+
+  // MARK: - ActionParser & MemoClassifier (exact parity with Models.swift)
+
+  const ActionParser = {
+    actionSuffixes: [
+      '하기', '해두기', '해보기', '사기', '사오기', '먹기', '챙겨먹기', '마시기',
+      '챙기기', '보내기', '확인하기', '신청하기', '예약하기', '정리하기',
+      '만들기', '쓰기', '적기', '읽기', '가기', '오기', '다녀오기', '들르기',
+      '보기', '찾아보기', '알아보기', '물어보기', '살펴보기', '찾기', '받기',
+      '내기', '넣기', '빼기', '두기', '놓기', '남기기', '고치기', '바꾸기',
+      '씻기', '닦기', '치우기', '버리기', '빨기', '끄기', '켜기', '열기', '닫기',
+      '주기', '갖다주기', '돌려주기', '찍기', '묻기', '말기',
+      '확인', '신청', '예약', '정리', '주문', '결제', '이체', '송금',
+      '연락', '전화', '준비', '제출', '반납', '검토', '체크', '구매', '구입',
+      '청소', '운동', '산책',
+      '해야함', '해야 함', '해야됨', '해야 됨', '해야해', '해야 해', '해야돼', '해야 돼',
+      '해야지', '할 것', '할것', '할 일', '할일', '잊지 말기', '잊지말기', '까먹지 말기'
+    ],
+    explicitPrefixes: ['todo:', '할일:', '할 일:', '- [ ]', '[ ]', '☐', '□'],
+    nonTodoPrefixes: ['아이디어:', '작은 아이디어:', '성찰:', '일기:', '감상:', '생각:', '느낌:', '영감:', '메모:'],
+    nonTodoNouns: new Set([
+      '일기', '이야기', '분위기', '향기', '용기', '고기', '딸기', '아기', '감기',
+      '청소기', '세탁기', '선풍기', '비행기', '전화기', '사진기', '무기', '유기',
+      '인기', '경기', '시기', '위기', '정기', '장기', '단기'
+    ]),
+    auxiliaryEndings: ['먹기', '마시기', '오기', '가기', '보기', '주기', '두기', '놓기', '내기', '넣기', '하기'],
+
+    cleanLeadingMarker(raw) {
+      let s = raw.trim();
+      for (const prefix of ['- [ ]', '[ ]', '☐', '□', '- ', '• ', '* ']) {
+        if (s.startsWith(prefix)) {
+          s = s.slice(prefix.length).trim();
+        }
+      }
+      return s;
+    },
+
+    isActionClause(clause) {
+      const lower = clause.toLowerCase();
+      if (this.explicitPrefixes.some((p) => lower.startsWith(p))) return true;
+      if (this.nonTodoPrefixes.some((p) => clause.startsWith(p))) return false;
+      if (clause.includes('아이디어:') || clause.includes('작은 아이디어')) return false;
+
+      const words = clause.split(/\s+/).filter(Boolean);
+      const lastWord = words[words.length - 1] || clause;
+      if (this.nonTodoNouns.has(lastWord)) return false;
+
+      if (this.actionSuffixes.some((sfx) => clause.endsWith(sfx) || clause.includes(sfx + ' '))) {
+        return true;
+      }
+
+      if (this.auxiliaryEndings.some((end) => lastWord.length >= 2 && lastWord.endsWith(end))) {
+        return true;
+      }
+
+      return false;
+    },
+
+    extractChecklists(text) {
+      const segments = String(text || '')
+        .split(/[\n.!?,;·]+/)
+        .map((s) => this.cleanLeadingMarker(s))
+        .filter(Boolean);
+
+      const items = [];
+      const seen = new Set();
+
+      for (const seg of segments) {
+        const trimmed = seg.replace(/^[~\u2026\s]+|[~\u2026\s]+$/g, '');
+        if (!trimmed || seen.has(trimmed)) continue;
+        if (this.isActionClause(trimmed)) {
+          seen.add(trimmed);
+          items.push({
+            id: generateId(),
+            title: trimmed,
+            isCompleted: false
+          });
+        }
+      }
+      return items;
+    }
+  };
+
+  const MemoClassifier = {
+    containsAny(text, keywords) {
+      const lower = text.toLowerCase();
+      return keywords.some((kw) => lower.includes(kw.toLowerCase()));
+    },
+
+    classify(text, checklists = []) {
+      const trimmed = String(text || '').trim();
+      const lines = trimmed.split(/\r?\n/).filter((l) => l.trim().length > 0);
+
+      if (trimmed.startsWith('아이디어') || trimmed.startsWith('작은 아이디어') || trimmed.includes('아이디어:')) {
+        return '아이디어';
+      }
+      if (
+        checklists.length === 0 &&
+        this.containsAny(trimmed, ['성찰', '반성', '깨달', '느꼈', '돌아보', '다짐', '후회', '성장', '배웠', '의미'])
+      ) {
+        return '성찰';
+      }
+
+      const explicitListCues = ['체크리스트', '준비물', '챙길', '점검', '짐', '패킹', '외출 전', '자기 전', '- [ ]'];
+      const routineCues = ['매일', '아침마다', '루틴'];
+      const hasExplicitList = this.containsAny(trimmed, explicitListCues);
+      const hasRoutineAction = checklists.length > 0 && this.containsAny(trimmed, routineCues);
+      const hasColonChecklist =
+        trimmed.includes(':') &&
+        (trimmed.split(',').length >= 2 || lines.length >= 2) &&
+        !this.containsAny(trimmed, ['아이디어', '성찰', '일기', '플레이리스트', '책', '노래']);
+
+      if ((hasExplicitList && (checklists.length > 0 || hasColonChecklist)) || hasRoutineAction || hasColonChecklist || checklists.length >= 3) {
+        return '체크리스트';
+      }
+
+      if (checklists.length > 0) {
+        return '투두리스트';
+      }
+
+      if (this.containsAny(trimmed, ['아이디어', '기획', '만들면', '컨셉', '디자인', '기능', '서비스', '앱', '프로젝트', '영감', '떠오름'])) {
+        return '아이디어';
+      }
+      if (this.containsAny(trimmed, ['성찰', '반성', '깨달', '느꼈', '돌아보', '다짐', '앞으로', '후회', '성장', '배웠', '의미'])) {
+        return '성찰';
+      }
+      if (this.containsAny(trimmed, ['오늘', '기분', '행복', '피곤', '하루', '날씨', '아침', '저녁', '점심', '카페', '산책', '좋았다', '아쉬웠'])) {
+        return '일기';
+      }
+      if (this.containsAny(trimmed, ['생신', '생일', '선물', '엄마', '아빠', '친구', '약속', '모임', '연락', '답장'])) {
+        return '관계·약속';
+      }
+      if (this.containsAny(trimmed, ['책', '문장', '노래', '플레이리스트', '링크', '주소', '번호', '레시피', '비밀번호', '메모'])) {
+        return '정보·기록';
+      }
+
+      return '잡생각';
+    }
+  };
+
+  // MARK: - Local & Gemini Librarian
+
+  const CATEGORY_SUMMARY_MAP = {
+    '투두리스트': ['지금 챙길 투두리스트', '바로 실행해야 할 행동 메모를 모았어요.'],
+    '체크리스트': ['챙겨야 할 체크리스트', '여러 항목을 함께 확인해야 하는 목록입니다.'],
+    '아이디어': ['반짝이는 아이디어 서가', '만들고 싶거나 발전시켜 볼 영감 기록입니다.'],
+    '성찰': ['성찰 & 다짐의 기록', '스스로를 돌아보며 남긴 생각들입니다.'],
+    '일기': ['하루의 일기 조각', '그날의 기분과 장면을 담은 일상 기록입니다.'],
+    '관계·약속': ['사람 & 약속 메모', '소중한 사람과 일정에 관한 메모입니다.'],
+    '정보·기록': ['꺼내 볼 정보·기록', '책, 음악, 참고 정보를 모아둔 서가입니다.'],
+    '잡생각': ['스쳐 간 잡생각 모음', '자유롭게 떠오른 단상들을 정리했어요.']
+  };
+
+  function organizeLocally(memos) {
+    const classMap = {};
+    const grouped = {};
+
+    for (const memo of memos) {
+      const cat = MemoClassifier.classify(memo.content, memo.checklistItems);
+      classMap[memo.id] = cat;
+      if (!grouped[cat]) grouped[cat] = [];
+      grouped[cat].push(memo);
+    }
+
+    const groups = [];
+    for (const cat of CATEGORIES) {
+      const items = grouped[cat];
+      if (!items || items.length === 0) continue;
+      const [themeTitle, summary] = CATEGORY_SUMMARY_MAP[cat] || [cat, '분류된 메모 모음입니다.'];
+      groups.push({
+        id: generateId(),
+        themeTitle,
+        summary,
+        categoryTag: cat,
+        memoIDs: items.map((m) => m.id)
+      });
+    }
+
+    return { groups, classifications: classMap, usedLocal: true };
+  }
+
+  async function organizeWithGemini(memos, apiKey) {
+    const categoryList = CATEGORIES.join(', ');
+    const memoListText = memos
+      .map((m) => `[${m.id}] ${m.content.replace(/\n/g, ' ')}`)
+      .join('\n');
+
+    const prompt = [
+      '당신은 사용자의 종이 메모를 정리해 주는 똑똑한 \'AI 사서\'입니다.',
+      '사용자가 두서없이 적은 모든 메모를 다음 두 가지 방식으로 정리해 주세요.',
+      '',
+      `1) classifications: 모든 메모를 빠짐없이 다음 분류 중 가장 어울리는 하나로 분류하세요. 가능한 분류: [${categoryList}]`,
+      '   - \'투두리스트\'는 완료하면 끝나는 단발성 실행 과제(예: 두부 사기, 치과 예약), \'체크리스트\'는 준비물/점검 목록 또는 반복 루틴으로 구분하세요.',
+      '   - \'성찰\', \'일기\', \'아이디어\'는 \'매일\'이나 \'~만들기\'가 들어가도 절대 체크리스트/투두로 오분류하지 마세요.',
+      '2) groups: 내용과 맥락이 통하는 메모끼리 2~6개의 주제 그룹으로 묶고 제목과 한 줄 요약을 작성하세요.',
+      '',
+      '반드시 아래 JSON 형식으로만 응답하세요:',
+      '{"groups":[{"themeTitle":"주제 이름","summary":"핵심 요약 한 줄","categoryTag":"대표 분류","memoIDs":["ID1"]}],"classifications":[{"memoID":"ID1","category":"투두리스트"}]}',
+      '',
+      '메모 목록:',
+      memoListText
+    ].join('\n');
+
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: prompt }] }],
+          generationConfig: { responseMimeType: 'application/json' }
+        })
+      }
+    );
+
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}`);
+    }
+
+    const data = await res.json();
+    const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+    if (!rawText) throw new Error('빈 응답');
+
+    const parsed = JSON.parse(rawText);
+    const classMap = {};
+    for (const entry of parsed.classifications || []) {
+      if (entry?.memoID && entry?.category) {
+        classMap[entry.memoID] = entry.category;
+      }
+    }
+    for (const memo of memos) {
+      if (!classMap[memo.id]) {
+        classMap[memo.id] = MemoClassifier.classify(memo.content, memo.checklistItems);
+      }
+    }
+
+    const groups = (parsed.groups || []).map((g) => ({
+      id: generateId(),
+      themeTitle: g.themeTitle || '주제 묶음',
+      summary: g.summary || '',
+      categoryTag: g.categoryTag || '정보·기록',
+      memoIDs: Array.isArray(g.memoIDs) ? g.memoIDs : []
+    }));
+
+    return { groups, classifications: classMap, usedLocal: false };
+  }
+
+  async function proofreadWithGemini(text, apiKey) {
+    if (!apiKey) return null;
+    const prompt = [
+      '다음 한국어 메모의 맞춤법과 띄어쓰기만 자연스럽게 고쳐 주세요.',
+      '원래 의미, 말투, 끝맺음(\'~하기\', \'~사기\' 등), 줄바꿈은 절대 바꾸지 마세요.',
+      '설명이나 따옴표 없이 교정된 본문 텍스트만 출력하세요.',
+      '',
+      '원문:',
+      text
+    ].join('\n');
+
+    try {
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: prompt }] }],
+            generationConfig: { temperature: 0.1 }
+          })
+        }
+      );
+      if (!res.ok) return null;
+      const data = await res.json();
+      const corrected = data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
+      return corrected || null;
+    } catch {
+      return null;
+    }
+  }
+
+  // MARK: - App State
+
+  const state = {
+    activeTab: 'today',
+    draftText: '',
+    memos: [],
+    settings: { ...DEFAULT_SETTINGS },
+    geminiKey: '',
+    clusters: [],
+    librarianMode: 'mindMap',
+    selectedCategory: '투두리스트',
+    librarianStatus: '',
+    librarianError: '',
+    isClustering: false,
+    editingMemoID: null,
+    editingText: '',
+    calendarMonth: new Date(new Date().getFullYear(), new Date().getMonth(), 1),
+    selectedDayKey: toDayKey(new Date()),
+    currentDayKey: toDayKey(new Date()),
+    pendingFocusComposer: false
+  };
+
+  // MARK: - Persistence
+
+  function safeGet(key) {
+    try {
+      return localStorage.getItem(key);
+    } catch {
+      return null;
+    }
+  }
+
+  function safeSet(key, val) {
+    try {
+      localStorage.setItem(key, val);
+    } catch (e) {
+      showToast('브라우저 저장 공간에 쓰기 오류가 발생했습니다.');
+    }
+  }
+
+  function loadState() {
+    try {
+      const rawMemos = safeGet(STORAGE_KEYS.memos);
+      if (rawMemos) {
+        const parsed = JSON.parse(rawMemos);
+        if (Array.isArray(parsed)) {
+          state.memos = parsed.map(normalizeMemo);
+        }
+      }
+    } catch {
+      state.memos = [];
+    }
+
+    try {
+      const rawSettings = safeGet(STORAGE_KEYS.settings);
+      if (rawSettings) {
+        state.settings = { ...DEFAULT_SETTINGS, ...JSON.parse(rawSettings) };
+      }
+    } catch {
+      state.settings = { ...DEFAULT_SETTINGS };
+    }
+
+    state.geminiKey = safeGet(STORAGE_KEYS.geminiKey) || '';
+
+    try {
+      const rawClusters = safeGet(STORAGE_KEYS.clusters);
+      if (rawClusters) {
+        const parsed = JSON.parse(rawClusters);
+        if (Array.isArray(parsed)) state.clusters = parsed;
+      }
+    } catch {
+      state.clusters = [];
+    }
+
+    refreshLocalOrganization();
+  }
+
+  function normalizeMemo(m) {
+    const content = String(m.content || '');
+    const checklists = Array.isArray(m.checklistItems)
+      ? m.checklistItems.map((c) => ({
+          id: c.id || generateId(),
+          title: String(c.title || ''),
+          isCompleted: Boolean(c.isCompleted)
+        }))
+      : ActionParser.extractChecklists(content);
+    const cat = m.internalCategory || m.aiCategory || MemoClassifier.classify(content, checklists);
+    return {
+      id: m.id || generateId(),
+      content,
+      createdAt: m.createdAt || new Date().toISOString(),
+      lastViewedAt: m.lastViewedAt || m.createdAt || new Date().toISOString(),
+      aiCategory: m.aiCategory || cat,
+      internalCategory: cat,
+      checklistItems: checklists
+    };
+  }
+
+  function saveMemos() {
+    safeSet(STORAGE_KEYS.memos, JSON.stringify(state.memos));
+    refreshLocalOrganization();
+  }
+
+  function saveSettings() {
+    safeSet(STORAGE_KEYS.settings, JSON.stringify(state.settings));
+    applyTypographyVars();
+  }
+
+  function applyTypographyVars() {
+    const root = document.documentElement;
+    const sysFont = FONT_OPTIONS.find((f) => f.id === state.settings.systemFontId) || FONT_OPTIONS[0];
+    const writeFont = FONT_OPTIONS.find((f) => f.id === state.settings.writingFontId) || FONT_OPTIONS[0];
+
+    root.style.setProperty('--sys-font', sysFont.stack);
+    root.style.setProperty('--sys-size', `${state.settings.systemFontSize}px`);
+    root.style.setProperty('--write-font', writeFont.stack);
+    root.style.setProperty('--write-size', `${state.settings.writingFontSize}px`);
+  }
+
+  function refreshLocalOrganization() {
+    if (state.memos.length === 0) {
+      state.clusters = [];
+      safeSet(STORAGE_KEYS.clusters, '[]');
+      return;
+    }
+    const result = organizeLocally(state.memos);
+    for (const memo of state.memos) {
+      if (result.classifications[memo.id]) {
+        memo.internalCategory = result.classifications[memo.id];
+        memo.aiCategory = result.classifications[memo.id];
+      }
+    }
+    state.clusters = result.groups;
+    safeSet(STORAGE_KEYS.clusters, JSON.stringify(state.clusters));
+    ensureValidSelectedCategory();
+  }
+
+  function ensureValidSelectedCategory() {
+    const hasSelected = state.memos.some((m) => m.internalCategory === state.selectedCategory);
+    if (!hasSelected) {
+      const firstActive = CATEGORIES.find((cat) =>
+        state.memos.some((m) => m.internalCategory === cat)
+      );
+      if (firstActive) {
+        state.selectedCategory = firstActive;
+      }
+    }
+  }
+
+  // MARK: - Actions
+
+  function addMemo(rawText, customDate = null) {
+    const cleaned = KoreanSpellHelper.quickFix(rawText);
+    if (!cleaned) return;
+
+    const now = customDate ? new Date(customDate) : new Date();
+    const checklists = ActionParser.extractChecklists(cleaned);
+    const category = MemoClassifier.classify(cleaned, checklists);
+    const memoId = generateId();
+
+    const memo = {
+      id: memoId,
+      content: cleaned,
+      createdAt: now.toISOString(),
+      lastViewedAt: now.toISOString(),
+      aiCategory: category,
+      internalCategory: category,
+      checklistItems: checklists
+    };
+
+    state.memos.push(memo);
+    state.draftText = '';
+    saveMemos();
+    render();
+
+    if (state.geminiKey.trim()) {
+      proofreadWithGemini(cleaned, state.geminiKey.trim()).then((polished) => {
+        if (polished && polished !== cleaned) {
+          const target = state.memos.find((m) => m.id === memoId);
+          if (target) {
+            target.content = polished;
+            target.checklistItems = ActionParser.extractChecklists(polished);
+            const recat = MemoClassifier.classify(polished, target.checklistItems);
+            target.internalCategory = recat;
+            target.aiCategory = recat;
+            saveMemos();
+            render();
+            showToast('AI가 문맥과 맞춤법을 다듬었어요.');
+          }
+        }
+      });
+    }
+  }
+
+  function updateMemo(memoId, newText) {
+    const cleaned = KoreanSpellHelper.quickFix(newText);
+    if (!cleaned) return;
+
+    const memo = state.memos.find((m) => m.id === memoId);
+    if (!memo) return;
+
+    const prevMap = new Map(memo.checklistItems.map((i) => [i.title, i.isCompleted]));
+    const nextItems = ActionParser.extractChecklists(cleaned).map((item) => ({
+      ...item,
+      isCompleted: prevMap.get(item.title) || false
+    }));
+
+    const category = MemoClassifier.classify(cleaned, nextItems);
+    memo.content = cleaned;
+    memo.lastViewedAt = new Date().toISOString();
+    memo.checklistItems = nextItems;
+    memo.internalCategory = category;
+    memo.aiCategory = category;
+
+    state.editingMemoID = null;
+    state.editingText = '';
+    saveMemos();
+    render();
+  }
+
+  function deleteMemo(memoId) {
+    state.memos = state.memos.filter((m) => m.id !== memoId);
+    if (state.editingMemoID === memoId) {
+      state.editingMemoID = null;
+    }
+    saveMemos();
+    render();
+  }
+
+  function toggleChecklistItem(memoId, itemId) {
+    const memo = state.memos.find((m) => m.id === memoId);
+    if (!memo) return;
+    const item = memo.checklistItems.find((i) => i.id === itemId);
+    if (!item) return;
+    item.isCompleted = !item.isCompleted;
+    memo.lastViewedAt = new Date().toISOString();
+    saveMemos();
+    render();
+  }
+
+  function markMemoReviewed(memoId) {
+    const memo = state.memos.find((m) => m.id === memoId);
+    if (!memo) return;
+    memo.lastViewedAt = new Date().toISOString();
+    saveMemos();
+    render();
+    showToast('오늘 다시 확인한 기록으로 옮겼어요.');
+  }
+
+  function openMemoInPaperSheet(memo) {
+    state.editingMemoID = null;
+    if (isToday(memo.createdAt)) {
+      state.activeTab = 'today';
+    } else {
+      const d = new Date(memo.createdAt);
+      state.calendarMonth = new Date(d.getFullYear(), d.getMonth(), 1);
+      state.selectedDayKey = toDayKey(d);
+      state.activeTab = 'all';
+    }
+    memo.lastViewedAt = new Date().toISOString();
+    saveMemos();
+    render();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  async function runLibrarianClustering() {
+    if (state.memos.length === 0 || state.isClustering) return;
+    state.isClustering = true;
+    state.librarianError = '';
+    state.librarianStatus = '';
+    render();
+
+    const key = state.geminiKey.trim();
+    if (!key) {
+      const local = organizeLocally(state.memos);
+      applyLibrarianResult(local);
+      state.librarianStatus = `로컬 AI 사서가 모든 기록을 ${local.groups.length}개 서가로 정리했어요. (설정에서 Gemini API Key를 넣으면 문맥 심화 분류를 이용할 수 있어요.)`;
+      state.isClustering = false;
+      render();
+      return;
+    }
+
+    try {
+      const remote = await organizeWithGemini(state.memos, key);
+      applyLibrarianResult(remote);
+      state.librarianStatus = `Gemini AI 사서가 모든 기록을 분류하고 ${remote.groups.length}개 주제로 정리했어요.`;
+    } catch (err) {
+      const local = organizeLocally(state.memos);
+      applyLibrarianResult(local);
+      state.librarianError = `Gemini 연결 오류(${err.message})로 로컬 AI 사서 정리 결과를 표시합니다.`;
+    } finally {
+      state.isClustering = false;
+      render();
+    }
+  }
+
+  function applyLibrarianResult(result) {
+    for (const memo of state.memos) {
+      if (result.classifications[memo.id]) {
+        memo.internalCategory = result.classifications[memo.id];
+        memo.aiCategory = result.classifications[memo.id];
+      }
+    }
+    state.clusters = result.groups;
+    safeSet(STORAGE_KEYS.memos, JSON.stringify(state.memos));
+    safeSet(STORAGE_KEYS.clusters, JSON.stringify(state.clusters));
+    ensureValidSelectedCategory();
+  }
+
+  function loadSampleMemos() {
+    const now = new Date();
+    const hoursAgo = (h) => new Date(now.getTime() - h * 3600 * 1000).toISOString();
+    const daysAgo = (d) => new Date(now.getTime() - d * 24 * 3600 * 1000).toISOString();
+
+    const samples = [
+      {
+        content: '오전 산책길에 생각난 앱 디자인 컨셉. 종이 질감이 살아있으면 매일 열고 싶어질 것 같다.',
+        createdAt: hoursAgo(4),
+        lastViewedAt: hoursAgo(4)
+      },
+      {
+        content: '집 들어가면서 두부 사기. 내일 아침 영양제 챙겨 먹기. 세탁소 들르기.',
+        createdAt: hoursAgo(2),
+        lastViewedAt: hoursAgo(2)
+      },
+      {
+        content: '아이디어: 잠금 화면에서 바로 한 줄 메모를 남길 수 있는 단축어 연결하기.',
+        createdAt: daysAgo(2),
+        lastViewedAt: daysAgo(2)
+      },
+      {
+        content: '요즘 너무 급하게만 달린 것 같아 아쉬웠다. 매일 10분이라도 천천히 하루를 돌아보는 성찰의 시간을 갖고 싶다.',
+        createdAt: daysAgo(3),
+        lastViewedAt: daysAgo(3)
+      },
+      {
+        content: '외출 전 점검 체크리스트: 지갑 챙기기, 차 키 확인하기, 보조배터리 넣기',
+        createdAt: daysAgo(5),
+        lastViewedAt: daysAgo(5)
+      },
+      {
+        content: '엄마 생신 선물 미리 알아보기',
+        createdAt: daysAgo(9),
+        lastViewedAt: daysAgo(9)
+      }
+    ];
+
+    state.memos = samples.map((s) => normalizeMemo(s));
+    saveMemos();
+    render();
+    showToast('예시 기록 6개를 불러왔어요.');
+  }
+
+  function exportBackupJson() {
+    const payload = {
+      app: '오늘 한 장 (PaperMindWeb)',
+      exportedAt: new Date().toISOString(),
+      settings: state.settings,
+      memos: state.memos
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `오늘한장_백업_${toDayKey(new Date())}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    showToast('백업 JSON 파일을 저장했어요.');
+  }
+
+  function importBackupFile(file) {
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const parsed = JSON.parse(String(reader.result || '{}'));
+        const list = Array.isArray(parsed) ? parsed : parsed.memos;
+        if (!Array.isArray(list)) {
+          throw new Error('유효한 백업 형식이 아닙니다.');
+        }
+        state.memos = list.map(normalizeMemo);
+        if (parsed.settings) {
+          state.settings = { ...DEFAULT_SETTINGS, ...parsed.settings };
+          saveSettings();
+        }
+        saveMemos();
+        render();
+        showToast(`${state.memos.length}개의 기록을 복원했어요.`);
+      } catch (err) {
+        showToast('복원 실패: ' + err.message);
+      }
+    };
+    reader.readAsText(file, 'utf-8');
+  }
+
+  let toastTimer = null;
+  function showToast(msg) {
+    const el = document.getElementById('toast-banner');
+    if (!el) return;
+    el.textContent = msg;
+    el.classList.remove('hidden');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => {
+      el.classList.add('hidden');
+    }, 2800);
+  }
+
+  // MARK: - Midnight Auto-Rollover
+
+  function checkDayRollover() {
+    const latestKey = toDayKey(new Date());
+    if (latestKey !== state.currentDayKey) {
+      state.currentDayKey = latestKey;
+      state.selectedDayKey = latestKey;
+      state.calendarMonth = new Date(new Date().getFullYear(), new Date().getMonth(), 1);
+      render();
+      showToast('자정이 지나 오늘의 새 종이를 펼쳤어요.');
+    }
+  }
+
+  // MARK: - Shared Card Renderers
+
+  function renderDailyPaperSheet(entries, { date, titleOverride = null }) {
+    const sorted = [...entries].sort(
+      (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
+    );
+    const title = titleOverride || formatKoreanDate(date, true);
+    const checklists = sorted.flatMap((memo) =>
+      memo.checklistItems.map((item) => ({ memoId: memo.id, item }))
+    );
+
+    const checklistHtml = checklists.length
+      ? `
+        <div class="sheet-checklist-box">
+          <div class="sheet-checklist-heading">이 종이에서 챙길 일</div>
+          ${checklists
+            .map(
+              ({ memoId, item }) => `
+              <button type="button" class="check-row ${item.isCompleted ? 'done' : ''}" data-action="toggle-check" data-memo-id="${escapeHtml(memoId)}" data-item-id="${escapeHtml(item.id)}">
+                <span class="check-circle">${item.isCompleted ? '✓' : ''}</span>
+                <span class="check-text">${escapeHtml(item.title)}</span>
+              </button>
+            `
+            )
+            .join('')}
+        </div>
+      `
+      : '';
+
+    const entriesHtml = sorted
+      .map((entry, idx) => {
+        const divider = idx > 0 ? '<div class="entry-divider"></div>' : '';
+        if (state.editingMemoID === entry.id) {
+          return `
+            ${divider}
+            <div class="entry-edit-box">
+              <textarea id="inline-edit-input" class="entry-edit-textarea">${escapeHtml(state.editingText)}</textarea>
+              <div class="entry-edit-buttons">
+                <button type="button" class="btn-secondary" data-action="cancel-edit">취소</button>
+                <button type="button" class="btn-primary" data-action="save-edit" data-memo-id="${escapeHtml(entry.id)}">저장</button>
+              </div>
+            </div>
+          `;
+        }
+        return `
+          ${divider}
+          <article class="entry-item">
+            <div class="entry-meta">
+              <span class="entry-time">${escapeHtml(formatKoreanTime(entry.createdAt))}</span>
+              <div class="entry-actions">
+                <button type="button" class="icon-btn" data-action="start-edit" data-memo-id="${escapeHtml(entry.id)}">고치기</button>
+                <button type="button" class="icon-btn danger" data-action="delete-memo" data-memo-id="${escapeHtml(entry.id)}">지우기</button>
+              </div>
+            </div>
+            <div class="writing-text" data-action="start-edit" data-memo-id="${escapeHtml(entry.id)}">${escapeHtml(entry.content)}</div>
+          </article>
+        `;
+      })
+      .join('');
+
+    return `
+      <section class="paper-surface sheet-card">
+        <div class="sheet-header">
+          <h2 class="sheet-title">${escapeHtml(title)}</h2>
+          <span class="sheet-count">${sorted.length}개의 기록</span>
+        </div>
+        ${checklistHtml}
+        <div class="entries-list">${entriesHtml}</div>
+      </section>
+    `;
+  }
+
+  // MARK: - View Renderers
+
+  function renderTodayView() {
+    const todayEntries = state.memos.filter((m) => isToday(m.createdAt));
+    const composerHtml = `
+      <section class="paper-surface composer-card">
+        <div class="composer-head">
+          <span class="sys-title" style="font-size: calc(var(--sys-size) - 0.5px);">오늘의 종이 한 장</span>
+          <span class="composer-date">${escapeHtml(formatKoreanDate(new Date()))}</span>
+        </div>
+        <textarea
+          id="composer-input"
+          class="composer-textarea"
+          placeholder="오늘의 종이에 이어서 적기...&#10;(아무 주제나 편하게 적어보세요)"
+        >${escapeHtml(state.draftText)}</textarea>
+        <div class="composer-foot">
+          <span class="composer-hint">오늘의 종이 아래로 차곡차곡 이어집니다</span>
+          <button type="button" id="btn-submit-memo" class="btn-primary" ${state.draftText.trim() ? '' : 'disabled'}>기록</button>
+        </div>
+      </section>
+    `;
+
+    let sheetHtml = '';
+    if (todayEntries.length > 0) {
+      sheetHtml = renderDailyPaperSheet(todayEntries, {
+        date: new Date(),
+        titleOverride: '오늘의 종이'
+      });
+    } else {
+      const sampleAction =
+        state.memos.length === 0
+          ? `<button type="button" class="btn-secondary" style="margin-top:6px;" data-action="load-sample">예시 기록 체험하기</button>`
+          : '';
+      sheetHtml = `
+        <section class="plain-card empty-card">
+          <div class="empty-title">오늘의 종이가 아직 비어 있어요</div>
+          <div class="empty-sub">위에 한 줄 적고 '기록'을 누르면 오늘의 종이 한 장에 차례대로 이어집니다.</div>
+          ${sampleAction}
+        </section>
+      `;
+    }
+
+    return composerHtml + sheetHtml;
+  }
+
+  function renderAllRecordsView() {
+    const year = state.calendarMonth.getFullYear();
+    const month = state.calendarMonth.getMonth();
+    const firstDay = new Date(year, month, 1);
+    const startWeekday = firstDay.getDay();
+    const daysInMonth = new Date(year, month + 1, 0).getDate();
+
+    const recordDays = new Set(state.memos.map((m) => toDayKey(m.createdAt)));
+    const todayKey = toDayKey(new Date());
+
+    let cellsHtml = '';
+    for (let i = 0; i < startWeekday; i++) {
+      cellsHtml += '<div></div>';
+    }
+    for (let d = 1; d <= daysInMonth; d++) {
+      const key = `${year}-${String(month + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+      const isSel = key === state.selectedDayKey;
+      const isT = key === todayKey;
+      const hasRec = recordDays.has(key);
+      cellsHtml += `
+        <button type="button" class="cal-day ${isSel ? 'selected' : ''} ${isT ? 'today' : ''}" data-action="select-day" data-day-key="${key}">
+          <span>${d}</span>
+          ${hasRec ? '<span class="cal-dot"></span>' : '<span style="height:5px;"></span>'}
+        </button>
+      `;
+    }
+
+    const selectedEntries = state.memos.filter((m) => toDayKey(m.createdAt) === state.selectedDayKey);
+    const selectedDateObj = parseDayKey(state.selectedDayKey);
+
+    const calendarHtml = `
+      <section class="plain-card calendar-card">
+        <div class="cal-header">
+          <button type="button" class="cal-nav-btn" data-action="prev-month" aria-label="이전 달">‹</button>
+          <span class="sys-title">${year}년 ${month + 1}월</span>
+          <button type="button" class="cal-nav-btn" data-action="next-month" aria-label="다음 달">›</button>
+        </div>
+        <div class="cal-weekdays">
+          <div class="cal-weekday">일</div><div class="cal-weekday">월</div><div class="cal-weekday">화</div>
+          <div class="cal-weekday">수</div><div class="cal-weekday">목</div><div class="cal-weekday">금</div><div class="cal-weekday">토</div>
+        </div>
+        <div class="cal-grid">${cellsHtml}</div>
+      </section>
+    `;
+
+    const sheetHtml = selectedEntries.length
+      ? renderDailyPaperSheet(selectedEntries, { date: selectedDateObj })
+      : `
+        <section class="plain-card empty-card">
+          <div class="empty-title">${escapeHtml(formatKoreanDate(selectedDateObj, true))}</div>
+          <div class="empty-sub">이 날에는 아직 작성된 종이가 없어요.</div>
+        </section>
+      `;
+
+    return calendarHtml + sheetHtml;
+  }
+
+  function renderMindMapHtml() {
+    const rx = 35;
+    const ry = 36;
+    const cx = 50;
+    const cy = 50;
+
+    const nodes = CATEGORIES.map((cat, idx) => {
+      const angle = (idx / CATEGORIES.length) * Math.PI * 2 - Math.PI / 2;
+      const x = cx + Math.cos(angle) * rx;
+      const y = cy + Math.sin(angle) * ry;
+      const count = state.memos.filter((m) => m.internalCategory === cat).length;
+      const isSelected = state.selectedCategory === cat;
+      return { cat, x, y, count, isSelected };
+    });
+
+    const linesSvg = nodes
+      .map((n) => {
+        const stroke = n.isSelected
+          ? 'rgba(217, 93, 57, 0.95)'
+          : n.count > 0
+            ? 'rgba(255, 255, 255, 0.28)'
+            : 'rgba(255, 255, 255, 0.1)';
+        const width = n.isSelected ? 2 : 1;
+        return `<line x1="${cx}%" y1="${cy}%" x2="${n.x}%" y2="${n.y}%" stroke="${stroke}" stroke-width="${width}" />`;
+      })
+      .join('');
+
+    const nodeButtons = nodes
+      .map(
+        (n) => `
+        <button
+          type="button"
+          class="mindmap-node ${n.count > 0 ? 'has-items' : ''} ${n.isSelected ? 'selected' : ''}"
+          style="left: ${n.x}%; top: ${n.y}%;"
+          data-action="select-category"
+          data-category="${escapeHtml(n.cat)}"
+        >
+          <span class="mindmap-node-dot"></span>
+          <span>${escapeHtml(n.cat)}</span>
+          ${n.count > 0 ? `<span style="opacity:.85;">${n.count}</span>` : ''}
+        </button>
+      `
+      )
+      .join('');
+
+    return `
+      <div class="mindmap-box">
+        <svg class="mindmap-svg">${linesSvg}</svg>
+        <div class="mindmap-center">
+          <div class="mindmap-center-title">오늘 한 장</div>
+          <div class="mindmap-center-count">${state.memos.length}</div>
+        </div>
+        ${nodeButtons}
+      </div>
+    `;
+  }
+
+  function renderLibrarianMemoRow(memo) {
+    const checksHtml = memo.checklistItems.length
+      ? `
+        <div style="display:flex; flex-direction:column; gap:5px; margin-top:4px;">
+          ${memo.checklistItems
+            .map(
+              (item) => `
+            <button type="button" class="check-row ${item.isCompleted ? 'done' : ''}" data-action="toggle-check" data-memo-id="${escapeHtml(memo.id)}" data-item-id="${escapeHtml(item.id)}">
+              <span class="check-circle">${item.isCompleted ? '✓' : ''}</span>
+              <span class="check-text">${escapeHtml(item.title)}</span>
+            </button>
+          `
+            )
+            .join('')}
+        </div>
+      `
+      : '';
+
+    return `
+      <div class="librarian-memo-item">
+        <div class="librarian-memo-top">
+          <span class="sys-label">${escapeHtml(formatKoreanDate(memo.createdAt, true))}</span>
+          <button type="button" class="jump-link-btn" data-action="jump-memo" data-memo-id="${escapeHtml(memo.id)}">이 종이로 이동 →</button>
+        </div>
+        <div class="writing-text">${escapeHtml(memo.content)}</div>
+        ${checksHtml}
+      </div>
+    `;
+  }
+
+  function renderLibrarianView() {
+    const headerHtml = `
+      <section class="plain-card librarian-header">
+        <div class="librarian-top">
+          <h2 class="sys-title" style="margin:0;">AI 사서의 메모 서가</h2>
+          <button type="button" class="btn-primary" style="padding:6px 12px; font-size:12px;" data-action="run-librarian" ${state.isClustering ? 'disabled' : ''}>
+            ${state.isClustering ? '정리 중...' : '✨ AI 심화 정리'}
+          </button>
+        </div>
+        <div class="sys-label">
+          적은 즉시 투두·체크리스트·아이디어·성찰·일기·잡생각 등으로 자동 정리됩니다. 노드를 눌러 내용을 확인하고 바로 해결해 보세요.
+        </div>
+        <div class="segmented">
+          <button type="button" class="seg-btn ${state.librarianMode === 'mindMap' ? 'active' : ''}" data-action="set-lib-mode" data-mode="mindMap">마인드맵</button>
+          <button type="button" class="seg-btn ${state.librarianMode === 'themes' ? 'active' : ''}" data-action="set-lib-mode" data-mode="themes">주제별 묶음</button>
+        </div>
+      </section>
+    `;
+
+    const banners = [
+      state.librarianStatus ? `<div class="status-banner">${escapeHtml(state.librarianStatus)}</div>` : '',
+      state.librarianError ? `<div class="status-banner error">${escapeHtml(state.librarianError)}</div>` : ''
+    ].join('');
+
+    let bodyHtml = '';
+    if (state.librarianMode === 'mindMap') {
+      const catMemos = state.memos
+        .filter((m) => m.internalCategory === state.selectedCategory)
+        .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+
+      const drawerHtml = `
+        <section class="plain-card drawer-card">
+          <div class="librarian-memo-top">
+            <span class="tag-badge">${escapeHtml(state.selectedCategory)}</span>
+            <span class="sys-label">${catMemos.length}개의 기록</span>
+          </div>
+          ${
+            catMemos.length
+              ? catMemos.map(renderLibrarianMemoRow).join('')
+              : `<div class="sys-label" style="padding:8px 0;">이 분류에 해당하는 기록이 아직 없어요.</div>`
+          }
+        </section>
+      `;
+
+      bodyHtml = renderMindMapHtml() + drawerHtml;
+    } else {
+      if (state.clusters.length === 0) {
+        bodyHtml = `
+          <section class="plain-card empty-card">
+            <div class="empty-title">아직 정리된 묶음이 없어요</div>
+            <div class="empty-sub">오늘 피드에서 기록을 남기면 자동으로 주제별 묶음이 만들어집니다.</div>
+          </section>
+        `;
+      } else {
+        bodyHtml = state.clusters
+          .map((group) => {
+            const matched = group.memoIDs
+              .map((id) => state.memos.find((m) => m.id === id))
+              .filter(Boolean);
+            return `
+              <section class="plain-card cluster-card">
+                <div class="librarian-memo-top">
+                  <h3 class="sys-title" style="margin:0; font-size:calc(var(--sys-size) + 0.5px);">${escapeHtml(group.themeTitle)}</h3>
+                  ${group.categoryTag ? `<span class="tag-badge">${escapeHtml(group.categoryTag)}</span>` : ''}
+                </div>
+                <div class="sys-label">${escapeHtml(group.summary)}</div>
+                ${matched.map(renderLibrarianMemoRow).join('')}
+              </section>
+            `;
+          })
+          .join('');
+      }
+    }
+
+    return headerHtml + banners + bodyHtml;
+  }
+
+  function getDormantMemos() {
+    const now = new Date();
+    return state.memos
+      .filter((m) => daysBetween(m.lastViewedAt, now) >= 7)
+      .sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
+  }
+
+  function renderDormantView() {
+    const dormant = getDormantMemos();
+    if (dormant.length === 0) {
+      return `
+        <section class="plain-card empty-card">
+          <div class="empty-title">놓친 기록이 없어요</div>
+          <div class="empty-sub">7일 이상 다시 열어보지 않은 기록이나 미완료 할 일이 여기에 조용히 모여요.</div>
+        </section>
+      `;
+    }
+
+    return `
+      <div class="status-banner">일주일 이상 확인하지 않은 기록 ${dormant.length}개를 모았어요. 확인하거나 해당 날짜 종이로 돌아가 해결해 보세요.</div>
+      ${dormant
+        .map(
+          (memo) => `
+          <section class="paper-surface sheet-card">
+            <div class="librarian-memo-top">
+              <span class="tag-badge">${escapeHtml(memo.internalCategory)}</span>
+              <span class="sys-label">${escapeHtml(formatKoreanDate(memo.createdAt, true))}</span>
+            </div>
+            <div class="writing-text">${escapeHtml(memo.content)}</div>
+            ${
+              memo.checklistItems.length
+                ? `
+                <div class="sheet-checklist-box">
+                  ${memo.checklistItems
+                    .map(
+                      (item) => `
+                    <button type="button" class="check-row ${item.isCompleted ? 'done' : ''}" data-action="toggle-check" data-memo-id="${escapeHtml(memo.id)}" data-item-id="${escapeHtml(item.id)}">
+                      <span class="check-circle">${item.isCompleted ? '✓' : ''}</span>
+                      <span class="check-text">${escapeHtml(item.title)}</span>
+                    </button>
+                  `
+                    )
+                    .join('')}
+                </div>
+              `
+                : ''
+            }
+            <div style="display:flex; justify-content:flex-end; gap:8px;">
+              <button type="button" class="btn-secondary" data-action="mark-reviewed" data-memo-id="${escapeHtml(memo.id)}">확인 완료</button>
+              <button type="button" class="btn-primary" style="padding:6px 13px; font-size:12px;" data-action="jump-memo" data-memo-id="${escapeHtml(memo.id)}">이 종이로 이동</button>
+            </div>
+          </section>
+        `
+        )
+        .join('')}
+    `;
+  }
+
+  function renderSettingsView() {
+    const fontOptsHtml = (selectedId) =>
+      FONT_OPTIONS.map(
+        (f) => `<option value="${escapeHtml(f.id)}" ${f.id === selectedId ? 'selected' : ''}>${escapeHtml(f.label)}</option>`
+      ).join('');
+
+    return `
+      <section class="paper-surface sheet-card">
+        <div class="sys-label" style="font-weight:700;">오늘의 종이 · ${escapeHtml(formatKoreanDate(new Date()))}</div>
+        <div class="writing-text">오늘 적은 생각: 아무렇게나 적어도 AI 사서가 깔끔하게 정리해 줘서 마음이 편하다.</div>
+      </section>
+
+      <section class="plain-card settings-group">
+        <h2 class="sys-title" style="margin:0;">글자체 &amp; 글자 크기</h2>
+
+        <div class="settings-row">
+          <div class="settings-inline">
+            <label for="sel-sys-font" class="sys-label" style="font-weight:700; color:var(--ink);">시스템 글자체 (메뉴·제목)</label>
+            <span id="lbl-sys-size" class="sys-label">${state.settings.systemFontSize}pt</span>
+          </div>
+          <select id="sel-sys-font" class="settings-select">${fontOptsHtml(state.settings.systemFontId)}</select>
+          <input id="rng-sys-size" class="range-slider" type="range" min="11" max="19" step="1" value="${state.settings.systemFontSize}" />
+        </div>
+
+        <div class="entry-divider"></div>
+
+        <div class="settings-row">
+          <div class="settings-inline">
+            <label for="sel-write-font" class="sys-label" style="font-weight:700; color:var(--ink);">기록 글자체 (내가 쓴 메모)</label>
+            <span id="lbl-write-size" class="sys-label">${state.settings.writingFontSize}pt</span>
+          </div>
+          <select id="sel-write-font" class="settings-select">${fontOptsHtml(state.settings.writingFontId)}</select>
+          <input id="rng-write-size" class="range-slider" type="range" min="11" max="20" step="1" value="${state.settings.writingFontSize}" />
+        </div>
+
+        <div style="display:flex; justify-content:flex-end;">
+          <button type="button" class="btn-secondary" data-action="reset-fonts">글꼴 기본값으로 되돌리기</button>
+        </div>
+      </section>
+
+      <section class="plain-card settings-group">
+        <h2 class="sys-title" style="margin:0;">Gemini AI 사서 설정 (선택)</h2>
+        <input id="inp-gemini-key" type="password" class="settings-input" placeholder="AIza... (미입력 시 로컬 분류 동작)" value="${escapeHtml(state.geminiKey)}" />
+        <div class="sys-label">입력한 API Key는 현재 브라우저 기기 내부(localStorage)에만 저장됩니다.</div>
+      </section>
+
+      <section class="plain-card settings-group">
+        <h2 class="sys-title" style="margin:0;">데이터 백업 &amp; 기기 간 이동</h2>
+        <div class="sys-label">
+          iOS에서는 Safari와 '홈 화면 추가' 앱의 저장소가 분리됩니다. 백업 파일로 내보낸 뒤 옮겨서 불러올 수 있습니다.
+        </div>
+        <div style="display:flex; flex-wrap:wrap; gap:8px;">
+          <button type="button" class="btn-secondary" data-action="export-backup">JSON 백업 저장</button>
+          <button type="button" class="btn-secondary" data-action="import-backup">백업 불러오기</button>
+          <button type="button" class="btn-secondary" data-action="load-sample">예시 기록 채우기</button>
+          <button type="button" class="btn-secondary" style="color:var(--accent);" data-action="clear-all">전체 기록 비우기</button>
+        </div>
+      </section>
+
+      <section class="plain-card settings-group">
+        <h2 class="sys-title" style="margin:0;">아이폰 홈 화면 &amp; 단축어 팁</h2>
+        <div class="sys-label" style="line-height:1.6;">
+          • <strong>홈 화면 앱으로 쓰기</strong>: Safari 하단 공유 버튼 → <em>홈 화면에 추가</em><br/>
+          • <strong>잠금 화면 바로 쓰기</strong>: 단축어 앱에서 <em>URL 열기</em>에 현재 주소 뒤에 <code>?compose=1</code>을 붙여 잠금 화면 위젯으로 두면 바로 입력 칸이 열립니다.
+        </div>
+      </section>
+    `;
+  }
+
+  // MARK: - Main Render
+
+  function render() {
+    const titleEl = document.getElementById('nav-title');
+    const mainEl = document.getElementById('main-content');
+    const topActionsEl = document.getElementById('top-actions');
+
+    const titleMap = {
+      today: '오늘 한 장',
+      all: '전체 기록',
+      librarian: 'AI 사서',
+      dormant: '놓친 기록',
+      settings: '설정'
+    };
+    titleEl.textContent = titleMap[state.activeTab] || '오늘 한 장';
+
+    if (state.activeTab === 'today') {
+      topActionsEl.innerHTML = `<button type="button" class="pill-action-btn" data-action="focus-composer">+ 빠른 쓰기</button>`;
+    } else {
+      topActionsEl.innerHTML = '';
+    }
+
+    document.querySelectorAll('.tab-item').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.tab === state.activeTab);
+    });
+
+    const dormantCount = getDormantMemos().length;
+    const badgeEl = document.getElementById('dormant-badge');
+    if (dormantCount > 0) {
+      badgeEl.textContent = dormantCount > 99 ? '99+' : String(dormantCount);
+      badgeEl.classList.remove('hidden');
+    } else {
+      badgeEl.classList.add('hidden');
+    }
+
+    let html = '';
+    if (state.activeTab === 'today') html = renderTodayView();
+    else if (state.activeTab === 'all') html = renderAllRecordsView();
+    else if (state.activeTab === 'librarian') html = renderLibrarianView();
+    else if (state.activeTab === 'dormant') html = renderDormantView();
+    else if (state.activeTab === 'settings') html = renderSettingsView();
+
+    mainEl.innerHTML = html;
+
+    if (state.activeTab === 'today') {
+      const comp = document.getElementById('composer-input');
+      const submitBtn = document.getElementById('btn-submit-memo');
+      if (comp) {
+        comp.addEventListener('input', (e) => {
+          state.draftText = e.target.value;
+          if (submitBtn) submitBtn.disabled = !state.draftText.trim();
+        });
+        comp.addEventListener('keydown', (e) => {
+          if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && state.draftText.trim()) {
+            e.preventDefault();
+            addMemo(state.draftText);
+          }
+        });
+        if (state.pendingFocusComposer) {
+          state.pendingFocusComposer = false;
+          setTimeout(() => comp.focus(), 60);
+        }
+      }
+      if (submitBtn) {
+        submitBtn.addEventListener('click', () => {
+          addMemo(state.draftText);
+        });
+      }
+    }
+
+    if (state.editingMemoID) {
+      const editInput = document.getElementById('inline-edit-input');
+      if (editInput) {
+        editInput.addEventListener('input', (e) => {
+          state.editingText = e.target.value;
+        });
+        setTimeout(() => editInput.focus(), 40);
+      }
+    }
+
+    if (state.activeTab === 'settings') {
+      const selSys = document.getElementById('sel-sys-font');
+      const rngSys = document.getElementById('rng-sys-size');
+      const selWrite = document.getElementById('sel-write-font');
+      const rngWrite = document.getElementById('rng-write-size');
+      const keyInp = document.getElementById('inp-gemini-key');
+
+      selSys?.addEventListener('change', (e) => {
+        state.settings.systemFontId = e.target.value;
+        saveSettings();
+        render();
+      });
+      rngSys?.addEventListener('input', (e) => {
+        state.settings.systemFontSize = Number(e.target.value);
+        saveSettings();
+        const lbl = document.getElementById('lbl-sys-size');
+        if (lbl) lbl.textContent = `${state.settings.systemFontSize}pt`;
+      });
+      selWrite?.addEventListener('change', (e) => {
+        state.settings.writingFontId = e.target.value;
+        saveSettings();
+        render();
+      });
+      rngWrite?.addEventListener('input', (e) => {
+        state.settings.writingFontSize = Number(e.target.value);
+        saveSettings();
+        const lbl = document.getElementById('lbl-write-size');
+        if (lbl) lbl.textContent = `${state.settings.writingFontSize}pt`;
+      });
+      keyInp?.addEventListener('change', (e) => {
+        state.geminiKey = e.target.value.trim();
+        safeSet(STORAGE_KEYS.geminiKey, state.geminiKey);
+        showToast('Gemini API Key를 저장했어요.');
+      });
+    }
+  }
+
+  // MARK: - Event Delegation
+
+  function bindGlobalEvents() {
+    document.querySelectorAll('.tab-item').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.activeTab = btn.dataset.tab;
+        state.editingMemoID = null;
+        if (state.activeTab === 'all') {
+          state.selectedDayKey = state.selectedDayKey || toDayKey(new Date());
+        }
+        render();
+        window.scrollTo({ top: 0 });
+      });
+    });
+
+    document.getElementById('app-shell').addEventListener('click', (e) => {
+      const target = e.target.closest('[data-action]');
+      if (!target) return;
+
+      const action = target.dataset.action;
+      const memoId = target.dataset.memoId;
+
+      switch (action) {
+        case 'focus-composer': {
+          const comp = document.getElementById('composer-input');
+          comp?.focus();
+          comp?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          break;
+        }
+        case 'toggle-check': {
+          toggleChecklistItem(memoId, target.dataset.itemId);
+          break;
+        }
+        case 'start-edit': {
+          const memo = state.memos.find((m) => m.id === memoId);
+          if (memo) {
+            state.editingMemoID = memo.id;
+            state.editingText = memo.content;
+            render();
+          }
+          break;
+        }
+        case 'cancel-edit': {
+          state.editingMemoID = null;
+          state.editingText = '';
+          render();
+          break;
+        }
+        case 'save-edit': {
+          updateMemo(memoId, state.editingText);
+          break;
+        }
+        case 'delete-memo': {
+          if (confirm('이 기록을 지울까요?')) {
+            deleteMemo(memoId);
+          }
+          break;
+        }
+        case 'select-day': {
+          state.selectedDayKey = target.dataset.dayKey;
+          state.editingMemoID = null;
+          render();
+          break;
+        }
+        case 'prev-month': {
+          state.calendarMonth = new Date(
+            state.calendarMonth.getFullYear(),
+            state.calendarMonth.getMonth() - 1,
+            1
+          );
+          render();
+          break;
+        }
+        case 'next-month': {
+          state.calendarMonth = new Date(
+            state.calendarMonth.getFullYear(),
+            state.calendarMonth.getMonth() + 1,
+            1
+          );
+          render();
+          break;
+        }
+        case 'set-lib-mode': {
+          state.librarianMode = target.dataset.mode;
+          render();
+          break;
+        }
+        case 'select-category': {
+          state.selectedCategory = target.dataset.category;
+          render();
+          break;
+        }
+        case 'run-librarian': {
+          runLibrarianClustering();
+          break;
+        }
+        case 'jump-memo': {
+          const memo = state.memos.find((m) => m.id === memoId);
+          if (memo) openMemoInPaperSheet(memo);
+          break;
+        }
+        case 'mark-reviewed': {
+          markMemoReviewed(memoId);
+          break;
+        }
+        case 'reset-fonts': {
+          state.settings = { ...DEFAULT_SETTINGS };
+          saveSettings();
+          render();
+          showToast('글꼴 설정을 기본값으로 되돌렸어요.');
+          break;
+        }
+        case 'export-backup': {
+          exportBackupJson();
+          break;
+        }
+        case 'import-backup': {
+          document.getElementById('import-file-input')?.click();
+          break;
+        }
+        case 'load-sample': {
+          loadSampleMemos();
+          break;
+        }
+        case 'clear-all': {
+          if (confirm('저장된 모든 기록을 삭제할까요? 이 작업은 되돌릴 수 없습니다.')) {
+            state.memos = [];
+            saveMemos();
+            render();
+            showToast('모든 기록을 비웠어요.');
+          }
+          break;
+        }
+      }
+    });
+
+    document.getElementById('import-file-input')?.addEventListener('change', (e) => {
+      const file = e.target.files?.[0];
+      if (file) importBackupFile(file);
+      e.target.value = '';
+    });
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') {
+        checkDayRollover();
+      }
+    });
+
+    setInterval(checkDayRollover, 30000);
+  }
+
+  // MARK: - Boot
+
+  function init() {
+    loadState();
+    applyTypographyVars();
+    bindGlobalEvents();
+
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('compose') === '1') {
+      state.activeTab = 'today';
+      state.pendingFocusComposer = true;
+    }
+
+    render();
+
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('./sw.js').catch(() => {});
+    }
+  }
+
+  document.addEventListener('DOMContentLoaded', init);
+})();
