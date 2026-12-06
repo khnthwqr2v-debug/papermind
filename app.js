@@ -6,6 +6,7 @@
     settings: 'papermind_web_settings_v1',
     geminiKey: 'papermind_web_gemini_key_v1',
     clusters: 'papermind_web_clusters_v1',
+    links: 'papermind_web_links_v1',
     ignoredTodos: 'papermind_web_ignored_todos_v1',
     onboardingDone: 'papermind_web_onboarding_done_v1'
   };
@@ -469,15 +470,16 @@
 
     const prompt = [
       '당신은 사용자의 종이 메모를 정리해 주는 똑똑한 \'AI 사서\'입니다.',
-      '사용자가 두서없이 적은 모든 메모를 다음 두 가지 방식으로 정리해 주세요.',
+      '사용자가 두서없이 적은 모든 메모를 다음 세 가지 방식으로 정리해 주세요.',
       '',
       `1) classifications: 모든 메모를 빠짐없이 다음 분류 중 가장 어울리는 하나로 분류하세요. 가능한 분류: [${categoryList}]`,
       '   - \'투두리스트\'는 완료하면 끝나는 단발성 실행 과제(예: 두부 사기, 치과 예약), \'체크리스트\'는 준비물/점검 목록 또는 반복 루틴으로 구분하세요.',
       '   - \'성찰\', \'일기\', \'아이디어\'는 \'매일\'이나 \'~만들기\'가 들어가도 절대 체크리스트/투두로 오분류하지 마세요.',
       '2) groups: 내용과 맥락이 통하는 메모끼리 2~6개의 주제 그룹으로 묶고 제목과 한 줄 요약을 작성하세요.',
+      '3) links: 옵시디언의 지식 그래프처럼, 단어가 달라도 맥락·목적·감정·주제가 이어지는 메모 쌍을 3~12개 찾아 연결하세요. reason은 12자 이내의 짧은 연결 이유(예: 앱 디자인 흐름, 가족 챙김)로 적으세요.',
       '',
-      '반드시 아래 JSON 형식으로만 응답하세요 (memoIDs에는 m1, m2 같은 짧은 ID를 그대로 넣으세요):',
-      '{"groups":[{"themeTitle":"주제 이름","summary":"핵심 요약 한 줄","categoryTag":"대표 분류","memoIDs":["m1"]}],"classifications":[{"memoID":"m1","category":"투두리스트"}]}',
+      '반드시 아래 JSON 형식으로만 응답하세요 (memoIDs와 from/to에는 m1, m2 같은 짧은 ID를 그대로 넣으세요):',
+      '{"groups":[{"themeTitle":"주제 이름","summary":"핵심 요약 한 줄","categoryTag":"대표 분류","memoIDs":["m1"]}],"classifications":[{"memoID":"m1","category":"투두리스트"}],"links":[{"from":"m1","to":"m2","reason":"짧은 연결 이유","strength":0.85}]}',
       '',
       '메모 목록:',
       memoListText
@@ -507,7 +509,27 @@
         : []
     }));
 
-    return { groups, classifications: classMap, usedLocal: false, usedModel };
+    const seenPairs = new Set();
+    const links = [];
+    for (const lnk of parsed.links || []) {
+      const fromId = aliasToId.get(lnk?.from);
+      const toId = aliasToId.get(lnk?.to);
+      if (!fromId || !toId || fromId === toId) continue;
+      const pairKey = [fromId, toId].sort().join('::');
+      if (seenPairs.has(pairKey)) continue;
+      seenPairs.add(pairKey);
+      const strengthNum = Number(lnk?.strength);
+      links.push({
+        id: pairKey,
+        sourceId: fromId,
+        targetId: toId,
+        reason: String(lnk?.reason || '연관된 생각').trim().slice(0, 20),
+        weight: Number.isFinite(strengthNum) ? Math.max(0.5, Math.min(1, strengthNum)) : 0.82,
+        source: 'gemini'
+      });
+    }
+
+    return { groups, classifications: classMap, links, usedLocal: false, usedModel };
   }
 
   async function analyzeMemoWithGemini(text, apiKey, ignoredPhrases = [], modelId = 'gemini-4-hydrogen') {
@@ -559,7 +581,9 @@
     geminiKey: '',
     workingGeminiModel: '',
     clusters: [],
-    librarianMode: 'mindMap',
+    links: [],
+    librarianMode: 'graph',
+    selectedGraphMemoId: null,
     selectedCategory: '투두리스트',
     librarianStatus: '',
     librarianError: '',
@@ -650,6 +674,16 @@
       state.clusters = [];
     }
 
+    try {
+      const rawLinks = safeGet(STORAGE_KEYS.links);
+      if (rawLinks) {
+        const parsed = JSON.parse(rawLinks);
+        if (Array.isArray(parsed)) state.links = parsed;
+      }
+    } catch {
+      state.links = [];
+    }
+
     refreshLocalOrganization();
     if (isFirstVisit) {
       safeSet(STORAGE_KEYS.memos, JSON.stringify(state.memos));
@@ -714,10 +748,224 @@
     root.style.setProperty('--write-size', `${state.settings.writingFontSize}px`);
   }
 
+  // MARK: - Automatic Thought Link & Backlink Engine (Obsidian-inspired, Zero Manual Syntax)
+
+  const CATEGORY_COLORS = {
+    '투두리스트': '#E07A5F',
+    '체크리스트': '#D48C70',
+    '아이디어': '#E5A93C',
+    '성찰': '#6FA686',
+    '일기': '#84B59F',
+    '잡생각': '#B5ABA0',
+    '정보·기록': '#6C9BD2',
+    '관계·약속': '#B695C0'
+  };
+
+  const ThoughtLinkEngine = {
+    shortAllow: new Set(['앱', '책', '글', '집', '차', '꿈', '일', '돈', '물', '약']),
+    stopwords: new Set([
+      '오늘', '내일', '어제', '요즘', '진짜', '너무', '정말', '조금', '그냥', '매일',
+      '항상', '바로', '미리', '다시', '계속', '모든', '이런', '저런', '그런', '있다',
+      '없다', '같다', '싶다', '위해', '대한', '통해', '관련', '기록', '메모', '생각',
+      '내용', '부분', '시간', '사람', '정도', '하나', '가지', '체크', '확인', '정리',
+      '준비', '시작', '가이드', '안내', '체험', '완료', '표시', '아래', '문장', '입력',
+      '동그라미', '것', '수', '때', '등', '좀', '더', '잘', '안', '못', '장', '한'
+    ]),
+    suffixPattern: /(에서는|으로는|이라는|하고|에서|으로|에게|부터|까지|처럼|보다|이랑|이다|했다|한다|하기|해보기|하는|되는|있는|없는|은|는|이|가|을|를|의|에|로|와|과|도|만|랑)$/,
+
+    extractKeywords(text) {
+      const rawTokens = String(text || '')
+        .toLowerCase()
+        .match(/[가-힣a-z0-9]+/g) || [];
+      const set = new Set();
+      for (const tok of rawTokens) {
+        let stem = tok;
+        if (/[가-힣]/.test(stem) && stem.length >= 3) {
+          stem = stem.replace(this.suffixPattern, '');
+        }
+        if (this.stopwords.has(stem)) continue;
+        if (stem.length >= 2 || this.shortAllow.has(stem)) {
+          set.add(stem);
+        }
+      }
+      return Array.from(set);
+    },
+
+    findSharedConcepts(kwA, kwB) {
+      const shared = [];
+      const seen = new Set();
+      for (const a of kwA) {
+        for (const b of kwB) {
+          if (a === b) {
+            if (!seen.has(a)) {
+              seen.add(a);
+              shared.push(a);
+            }
+          } else if (a.length >= 2 && b.length >= 2 && /[가-힣]/.test(a) && /[가-힣]/.test(b)) {
+            const shorter = a.length <= b.length ? a : b;
+            const longer = a.length <= b.length ? b : a;
+            if (shorter.length >= 2 && longer.includes(shorter) && !this.stopwords.has(shorter)) {
+              if (!seen.has(shorter)) {
+                seen.add(shorter);
+                shared.push(shorter);
+              }
+            }
+          }
+        }
+      }
+      return shared;
+    },
+
+    buildLocalLinks(memos, clusters = []) {
+      if (!memos || memos.length < 2) return [];
+      const kwMap = new Map();
+      const df = new Map();
+      for (const m of memos) {
+        const text = [m.content, ...(m.checklistItems || []).map((c) => c.title)].join(' ');
+        const kws = this.extractKeywords(text);
+        kwMap.set(m.id, kws);
+        for (const k of kws) {
+          df.set(k, (df.get(k) || 0) + 1);
+        }
+      }
+
+      const geminiClusterMap = new Map();
+      for (const g of clusters) {
+        if (g.source === 'gemini' && Array.isArray(g.memoIDs)) {
+          for (const id of g.memoIDs) {
+            if (!geminiClusterMap.has(id)) geminiClusterMap.set(id, g.themeTitle || '');
+          }
+        }
+      }
+
+      const strongCandidates = [];
+      const fallbackCandidates = [];
+
+      for (let i = 0; i < memos.length; i++) {
+        for (let j = i + 1; j < memos.length; j++) {
+          const a = memos[i];
+          const b = memos[j];
+          const pairKey = [a.id, b.id].sort().join('::');
+          const shared = this.findSharedConcepts(kwMap.get(a.id) || [], kwMap.get(b.id) || []);
+
+          if (shared.length > 0) {
+            shared.sort((x, y) => (df.get(x) || 99) - (df.get(y) || 99));
+            const rarityBoost = shared.reduce((acc, k) => acc + 1 / Math.log2((df.get(k) || 1) + 2), 0);
+            const weight = Math.max(0.56, Math.min(0.96, 0.5 + rarityBoost * 0.28));
+            strongCandidates.push({
+              id: pairKey,
+              sourceId: a.id,
+              targetId: b.id,
+              reason: `키워드 · ${shared.slice(0, 2).join(', ')}`,
+              weight,
+              source: 'local'
+            });
+            continue;
+          }
+
+          const gA = geminiClusterMap.get(a.id);
+          const gB = geminiClusterMap.get(b.id);
+          if (gA && gB && gA === gB) {
+            strongCandidates.push({
+              id: pairKey,
+              sourceId: a.id,
+              targetId: b.id,
+              reason: `같은 주제 · ${gA.slice(0, 12)}`,
+              weight: 0.72,
+              source: 'local'
+            });
+            continue;
+          }
+
+          if (a.internalCategory && a.internalCategory === b.internalCategory) {
+            fallbackCandidates.push({
+              id: pairKey,
+              sourceId: a.id,
+              targetId: b.id,
+              reason: `같은 흐름 · ${a.internalCategory}`,
+              weight: 0.44,
+              source: 'local'
+            });
+          }
+        }
+      }
+
+      strongCandidates.sort((a, b) => b.weight - a.weight);
+      const selected = [];
+      const degree = new Map();
+      const usedKeys = new Set();
+
+      const tryAdd = (edge, maxDeg) => {
+        if (usedKeys.has(edge.id)) return false;
+        const dA = degree.get(edge.sourceId) || 0;
+        const dB = degree.get(edge.targetId) || 0;
+        if (dA >= maxDeg || dB >= maxDeg) return false;
+        usedKeys.add(edge.id);
+        degree.set(edge.sourceId, dA + 1);
+        degree.set(edge.targetId, dB + 1);
+        selected.push(edge);
+        return true;
+      };
+
+      for (const edge of strongCandidates) tryAdd(edge, 4);
+      for (const edge of fallbackCandidates) {
+        const dA = degree.get(edge.sourceId) || 0;
+        const dB = degree.get(edge.targetId) || 0;
+        if (dA < 2 || dB < 2) tryAdd(edge, 3);
+      }
+
+      return selected;
+    },
+
+    mergeLinks(existingLinks, localLinks, validIds) {
+      const keptGemini = (existingLinks || []).filter(
+        (l) => l.source === 'gemini' && validIds.has(l.sourceId) && validIds.has(l.targetId) && l.sourceId !== l.targetId
+      );
+      const merged = [];
+      const usedKeys = new Set();
+      const degree = new Map();
+
+      const pushEdge = (edge, maxDeg) => {
+        const key = [edge.sourceId, edge.targetId].sort().join('::');
+        if (usedKeys.has(key)) return;
+        const dA = degree.get(edge.sourceId) || 0;
+        const dB = degree.get(edge.targetId) || 0;
+        if (dA >= maxDeg || dB >= maxDeg) return;
+        usedKeys.add(key);
+        degree.set(edge.sourceId, dA + 1);
+        degree.set(edge.targetId, dB + 1);
+        merged.push({ ...edge, id: key });
+      };
+
+      keptGemini.sort((a, b) => (b.weight || 0.8) - (a.weight || 0.8));
+      for (const e of keptGemini) pushEdge(e, 5);
+      for (const e of localLinks) pushEdge(e, 4);
+      return merged;
+    },
+
+    getBacklinksFor(memoId, links, memoMap) {
+      const results = [];
+      for (const l of links) {
+        let otherId = null;
+        if (l.sourceId === memoId) otherId = l.targetId;
+        else if (l.targetId === memoId) otherId = l.sourceId;
+        if (!otherId) continue;
+        const other = memoMap.get(otherId);
+        if (!other) continue;
+        results.push({ memo: other, link: l });
+      }
+      results.sort((a, b) => (b.link.weight || 0) - (a.link.weight || 0));
+      return results;
+    }
+  };
+
   function refreshLocalOrganization() {
     if (state.memos.length === 0) {
       state.clusters = [];
+      state.links = [];
+      state.selectedGraphMemoId = null;
       safeSet(STORAGE_KEYS.clusters, '[]');
+      safeSet(STORAGE_KEYS.links, '[]');
       return;
     }
 
@@ -730,9 +978,9 @@
       }
     }
 
+    const validIds = new Set(state.memos.map((m) => m.id));
     const hasGeminiClusters = state.clusters.length > 0 && state.clusters.some((g) => g.source === 'gemini');
     if (hasGeminiClusters) {
-      const validIds = new Set(state.memos.map((m) => m.id));
       const clusteredIds = new Set();
       state.clusters = state.clusters
         .map((g) => {
@@ -770,8 +1018,38 @@
         });
     }
 
+    const activeMemos = state.memos.filter(isActiveLibrarianMemo);
+    const activeIds = new Set(activeMemos.map((m) => m.id));
+    const localLinks = ThoughtLinkEngine.buildLocalLinks(activeMemos, state.clusters);
+    state.links = ThoughtLinkEngine.mergeLinks(state.links, localLinks, activeIds);
+
     safeSet(STORAGE_KEYS.clusters, JSON.stringify(state.clusters));
+    safeSet(STORAGE_KEYS.links, JSON.stringify(state.links));
     ensureValidSelectedCategory();
+    ensureValidSelectedGraphMemo(activeMemos);
+  }
+
+  function ensureValidSelectedGraphMemo(activeMemos) {
+    const list = activeMemos || state.memos.filter(isActiveLibrarianMemo);
+    if (list.length === 0) {
+      state.selectedGraphMemoId = null;
+      return;
+    }
+    if (state.selectedGraphMemoId && list.some((m) => m.id === state.selectedGraphMemoId)) {
+      return;
+    }
+    // 가장 연결이 많은 허브 메모(없으면 가장 최근 메모)를 기본 선택
+    const deg = new Map();
+    for (const l of state.links) {
+      deg.set(l.sourceId, (deg.get(l.sourceId) || 0) + 1);
+      deg.set(l.targetId, (deg.get(l.targetId) || 0) + 1);
+    }
+    const sorted = [...list].sort((a, b) => {
+      const diff = (deg.get(b.id) || 0) - (deg.get(a.id) || 0);
+      if (diff !== 0) return diff;
+      return new Date(b.createdAt) - new Date(a.createdAt);
+    });
+    state.selectedGraphMemoId = sorted[0].id;
   }
 
   function ensureValidSelectedCategory() {
@@ -827,7 +1105,6 @@
       }
     });
   }
-
   function addMemo(rawText, customDate = null) {
     const cleaned = KoreanSpellHelper.quickFix(rawText);
     if (!cleaned) return;
@@ -1078,9 +1355,19 @@
       ...g,
       source: catSource
     }));
+    const activeMemos = state.memos.filter(isActiveLibrarianMemo);
+    const activeIds = new Set(activeMemos.map((m) => m.id));
+    const localLinks = ThoughtLinkEngine.buildLocalLinks(activeMemos, state.clusters);
+    if (!result.usedLocal && Array.isArray(result.links) && result.links.length > 0) {
+      state.links = ThoughtLinkEngine.mergeLinks(result.links, localLinks, activeIds);
+    } else {
+      state.links = localLinks;
+    }
     safeSet(STORAGE_KEYS.memos, JSON.stringify(state.memos));
     safeSet(STORAGE_KEYS.clusters, JSON.stringify(state.clusters));
+    safeSet(STORAGE_KEYS.links, JSON.stringify(state.links));
     ensureValidSelectedCategory();
+    ensureValidSelectedGraphMemo(activeMemos);
   }
 
   function createOnboardingMemos() {
@@ -1559,62 +1846,605 @@
     return true;
   }
 
-  function renderMindMapHtml() {
-    const rx = 35;
-    const ry = 36;
-    const cx = 50;
-    const cy = 50;
+  function shortNodeLabel(memo) {
+    const firstLine = String(memo?.content || '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!firstLine) return '메모';
+    return firstLine.length > 11 ? `${firstLine.slice(0, 11)}…` : firstLine;
+  }
+
+  function hashString(str) {
+    let h = 2166136261;
+    for (let i = 0; i < str.length; i++) {
+      h ^= str.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return h >>> 0;
+  }
+
+  const ThoughtGraph = (() => {
+    const savedPositions = new Map();
+    let canvas = null;
+    let ctx = null;
+    let width = 340;
+    let height = 340;
+    let dpr = 1;
+    let nodes = [];
+    let nodeMap = new Map();
+    let edges = [];
+    let rafId = null;
+    let cam = { x: 0, y: 0, scale: 1 };
+    let targetCam = null;
+    let isSettled = false;
+
+    const activePointers = new Map();
+    let dragMode = null; // 'node' | 'pan' | 'pinch'
+    let dragNode = null;
+    let pointerDownPos = null;
+    let pointerMoved = false;
+    let panStartCam = null;
+    let pinchStartDist = 0;
+    let pinchStartScale = 1;
+    let pinchWorldMid = null;
+    let cleanupListeners = null;
+
+    function screenToWorld(sx, sy) {
+      return {
+        x: (sx - width / 2) / cam.scale + cam.x,
+        y: (sy - height / 2) / cam.scale + cam.y
+      };
+    }
+
+    function worldToScreen(wx, wy) {
+      return {
+        x: (wx - cam.x) * cam.scale + width / 2,
+        y: (wy - cam.y) * cam.scale + height / 2
+      };
+    }
+
+    function hitTestNode(sx, sy) {
+      const w = screenToWorld(sx, sy);
+      const pad = 14 / cam.scale;
+      for (let i = nodes.length - 1; i >= 0; i--) {
+        const n = nodes[i];
+        const dx = w.x - n.x;
+        const dy = w.y - n.y;
+        const r = n.radius + pad;
+        if (dx * dx + dy * dy <= r * r) return n;
+      }
+      return null;
+    }
+
+    function wake() {
+      isSettled = false;
+      if (!rafId && canvas) {
+        rafId = requestAnimationFrame(tick);
+      }
+    }
+
+    function stepPhysics() {
+      const count = nodes.length;
+      if (count === 0) return 0;
+
+      // Node-node repulsion
+      for (let i = 0; i < count; i++) {
+        const a = nodes[i];
+        for (let j = i + 1; j < count; j++) {
+          const b = nodes[j];
+          let dx = b.x - a.x;
+          let dy = b.y - a.y;
+          let distSq = dx * dx + dy * dy;
+          if (distSq < 1) {
+            dx = (Math.random() - 0.5) * 2;
+            dy = (Math.random() - 0.5) * 2;
+            distSq = 4;
+          }
+          const dist = Math.sqrt(distSq);
+          const force = 2800 / Math.max(180, distSq);
+          const fx = (dx / dist) * force;
+          const fy = (dy / dist) * force;
+          if (a !== dragNode) {
+            a.vx -= fx;
+            a.vy -= fy;
+          }
+          if (b !== dragNode) {
+            b.vx += fx;
+            b.vy += fy;
+          }
+        }
+      }
+
+      // Spring attraction along automatic links
+      for (const e of edges) {
+        const a = nodeMap.get(e.sourceId);
+        const b = nodeMap.get(e.targetId);
+        if (!a || !b) continue;
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const dist = Math.sqrt(dx * dx + dy * dy) || 1;
+        const ideal = 112 - (e.weight || 0.6) * 28;
+        const k = 0.022 + (e.weight || 0.6) * 0.015;
+        const pull = (dist - ideal) * k;
+        const fx = (dx / dist) * pull;
+        const fy = (dy / dist) * pull;
+        if (a !== dragNode) {
+          a.vx += fx;
+          a.vy += fy;
+        }
+        if (b !== dragNode) {
+          b.vx -= fx;
+          b.vy -= fy;
+        }
+      }
+
+      // Gentle center gravity + velocity damping
+      let maxSpeed = 0;
+      for (const n of nodes) {
+        if (n === dragNode) {
+          n.vx = 0;
+          n.vy = 0;
+          continue;
+        }
+        n.vx += -n.x * 0.0042;
+        n.vy += -n.y * 0.0042;
+        n.vx *= 0.82;
+        n.vy *= 0.82;
+        n.x += n.vx;
+        n.y += n.vy;
+        savedPositions.set(n.id, { x: n.x, y: n.y });
+        const spd = Math.abs(n.vx) + Math.abs(n.vy);
+        if (spd > maxSpeed) maxSpeed = spd;
+      }
+      return maxSpeed;
+    }
+
+    function draw() {
+      if (!ctx || !canvas) return;
+      ctx.save();
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, width, height);
+
+      const selectedId = state.selectedGraphMemoId;
+      const neighborIds = new Set();
+      if (selectedId) {
+        neighborIds.add(selectedId);
+        for (const e of edges) {
+          if (e.sourceId === selectedId) neighborIds.add(e.targetId);
+          else if (e.targetId === selectedId) neighborIds.add(e.sourceId);
+        }
+      }
+
+      // Draw edges
+      const activeEdgeLabels = [];
+      for (const e of edges) {
+        const a = nodeMap.get(e.sourceId);
+        const b = nodeMap.get(e.targetId);
+        if (!a || !b) continue;
+        const pa = worldToScreen(a.x, a.y);
+        const pb = worldToScreen(b.x, b.y);
+        const isConnected = selectedId && (e.sourceId === selectedId || e.targetId === selectedId);
+        const dimmed = selectedId && !isConnected;
+
+        ctx.beginPath();
+        ctx.moveTo(pa.x, pa.y);
+        ctx.lineTo(pb.x, pb.y);
+        if (isConnected) {
+          ctx.strokeStyle = e.source === 'gemini' ? 'rgba(229, 169, 60, 0.92)' : 'rgba(217, 93, 57, 0.85)';
+          ctx.lineWidth = 1.9;
+          activeEdgeLabels.push({
+            x: (pa.x + pb.x) / 2,
+            y: (pa.y + pb.y) / 2,
+            text: e.reason.replace(/^(키워드|같은 주제|같은 흐름)\s*·\s*/, '')
+          });
+        } else {
+          ctx.strokeStyle = dimmed ? 'rgba(255, 255, 255, 0.08)' : 'rgba(255, 255, 255, 0.22)';
+          ctx.lineWidth = 1;
+        }
+        ctx.stroke();
+      }
+
+      // Draw edge reason pills on active edges (up to 4 for clarity)
+      if (cam.scale >= 0.72 && activeEdgeLabels.length > 0 && activeEdgeLabels.length <= 4) {
+        ctx.font = '600 9.5px -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        for (const lbl of activeEdgeLabels) {
+          const short = lbl.text.length > 10 ? `${lbl.text.slice(0, 10)}…` : lbl.text;
+          const tw = ctx.measureText(short).width + 10;
+          ctx.fillStyle = 'rgba(30, 29, 28, 0.86)';
+          ctx.beginPath();
+          if (typeof ctx.roundRect === 'function') {
+            ctx.roundRect(lbl.x - tw / 2, lbl.y - 8, tw, 16, 8);
+          } else {
+            ctx.rect(lbl.x - tw / 2, lbl.y - 8, tw, 16);
+          }
+          ctx.fill();
+          ctx.fillStyle = 'rgba(249, 246, 240, 0.88)';
+          ctx.fillText(short, lbl.x, lbl.y + 0.5);
+        }
+      }
+
+      // Draw nodes
+      ctx.font = '600 10.5px -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'top';
+
+      for (const n of nodes) {
+        const p = worldToScreen(n.x, n.y);
+        const isSel = n.id === selectedId;
+        const isNear = !selectedId || neighborIds.has(n.id);
+        const r = Math.max(5.5, n.radius * Math.min(1.25, Math.max(0.8, cam.scale)));
+
+        if (isSel) {
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, r + 6, 0, Math.PI * 2);
+          ctx.fillStyle = 'rgba(217, 93, 57, 0.28)';
+          ctx.fill();
+        }
+
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+        ctx.fillStyle = isSel ? '#D95D39' : n.color;
+        ctx.globalAlpha = isNear ? 1 : 0.26;
+        ctx.fill();
+
+        if (isSel || isNear) {
+          ctx.lineWidth = isSel ? 2 : 1;
+          ctx.strokeStyle = isSel ? '#FFFFFF' : 'rgba(255, 255, 255, 0.42)';
+          ctx.stroke();
+        }
+
+        // Node label
+        if (isSel || isNear || cam.scale >= 0.85) {
+          ctx.fillStyle = isSel ? '#FFFFFF' : isNear ? 'rgba(249, 246, 240, 0.92)' : 'rgba(249, 246, 240, 0.55)';
+          ctx.fillText(n.label, p.x, p.y + r + 5);
+        }
+        ctx.globalAlpha = 1;
+      }
+
+      ctx.restore();
+    }
+
+    function tick() {
+      const maxSpeed = stepPhysics();
+      let camMoving = false;
+      if (targetCam) {
+        cam.x += (targetCam.x - cam.x) * 0.16;
+        cam.y += (targetCam.y - cam.y) * 0.16;
+        cam.scale += (targetCam.scale - cam.scale) * 0.16;
+        if (
+          Math.abs(targetCam.x - cam.x) < 0.4 &&
+          Math.abs(targetCam.y - cam.y) < 0.4 &&
+          Math.abs(targetCam.scale - cam.scale) < 0.005
+        ) {
+          cam = { ...targetCam };
+          targetCam = null;
+        } else {
+          camMoving = true;
+        }
+      }
+
+      draw();
+
+      if (!dragNode && !camMoving && maxSpeed < 0.05) {
+        isSettled = true;
+        rafId = null;
+        return;
+      }
+      rafId = requestAnimationFrame(tick);
+    }
+
+    function fitAll(animate = true) {
+      if (nodes.length === 0) return;
+      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+      for (const n of nodes) {
+        if (n.x < minX) minX = n.x;
+        if (n.x > maxX) maxX = n.x;
+        if (n.y < minY) minY = n.y;
+        if (n.y > maxY) maxY = n.y;
+      }
+      const spanX = Math.max(120, maxX - minX + 110);
+      const spanY = Math.max(120, maxY - minY + 110);
+      const nextScale = Math.max(0.55, Math.min(1.25, Math.min(width / spanX, height / spanY)));
+      const nextCam = { x: (minX + maxX) / 2, y: (minY + maxY) / 2, scale: nextScale };
+      if (animate) {
+        targetCam = nextCam;
+        wake();
+      } else {
+        cam = nextCam;
+        targetCam = null;
+        draw();
+      }
+    }
+
+    function focusNode(memoId) {
+      const n = nodeMap.get(memoId);
+      if (!n) return;
+      targetCam = { x: n.x, y: n.y, scale: Math.max(cam.scale, 1.05) };
+      wake();
+    }
+
+    function zoomBy(factor) {
+      const nextScale = Math.max(0.45, Math.min(2.4, (targetCam ? targetCam.scale : cam.scale) * factor));
+      targetCam = {
+        x: targetCam ? targetCam.x : cam.x,
+        y: targetCam ? targetCam.y : cam.y,
+        scale: nextScale
+      };
+      wake();
+    }
+
+    function destroy() {
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      if (cleanupListeners) {
+        cleanupListeners();
+        cleanupListeners = null;
+      }
+      activePointers.clear();
+      dragMode = null;
+      dragNode = null;
+      canvas = null;
+      ctx = null;
+    }
+
+    function mount(canvasEl, activeMemos, activeLinks) {
+      destroy();
+      if (!canvasEl) return;
+      canvas = canvasEl;
+      ctx = canvas.getContext('2d');
+      const rect = canvas.getBoundingClientRect();
+      width = Math.max(260, Math.round(rect.width || 340));
+      height = Math.max(240, Math.round(rect.height || 340));
+      dpr = Math.min(2, window.devicePixelRatio || 1);
+      canvas.width = Math.round(width * dpr);
+      canvas.height = Math.round(height * dpr);
+
+      const deg = new Map();
+      for (const e of activeLinks) {
+        deg.set(e.sourceId, (deg.get(e.sourceId) || 0) + 1);
+        deg.set(e.targetId, (deg.get(e.targetId) || 0) + 1);
+      }
+
+      nodes = activeMemos.map((m, idx) => {
+        const cached = savedPositions.get(m.id);
+        let x, y;
+        if (cached) {
+          x = cached.x;
+          y = cached.y;
+        } else {
+          const h = hashString(m.id);
+          const angle = idx * 2.39996 + (h % 100) * 0.01;
+          const radius = 36 + Math.sqrt(idx + 1) * 44;
+          x = Math.cos(angle) * radius;
+          y = Math.sin(angle) * radius;
+        }
+        const d = deg.get(m.id) || 0;
+        return {
+          id: m.id,
+          label: shortNodeLabel(m),
+          color: CATEGORY_COLORS[m.internalCategory] || '#B5ABA0',
+          radius: Math.min(11.5, 6.5 + d * 1.15),
+          x,
+          y,
+          vx: 0,
+          vy: 0
+        };
+      });
+      nodeMap = new Map(nodes.map((n) => [n.id, n]));
+      edges = activeLinks.filter((e) => nodeMap.has(e.sourceId) && nodeMap.has(e.targetId));
+
+      // Warm-start physics so initial frame already looks like a clean constellation
+      for (let i = 0; i < 45; i++) stepPhysics();
+      fitAll(false);
+
+      const getLocalPoint = (e) => {
+        const r = canvas.getBoundingClientRect();
+        return { x: e.clientX - r.left, y: e.clientY - r.top };
+      };
+
+      const onPointerDown = (e) => {
+        if (!canvas) return;
+        const pt = getLocalPoint(e);
+        activePointers.set(e.pointerId, pt);
+        try {
+          canvas.setPointerCapture(e.pointerId);
+        } catch {
+          // ignore
+        }
+        targetCam = null;
+
+        if (activePointers.size === 2) {
+          const pts = Array.from(activePointers.values());
+          dragMode = 'pinch';
+          dragNode = null;
+          pinchStartDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y) || 1;
+          pinchStartScale = cam.scale;
+          const midX = (pts[0].x + pts[1].x) / 2;
+          const midY = (pts[0].y + pts[1].y) / 2;
+          pinchWorldMid = screenToWorld(midX, midY);
+          return;
+        }
+
+        pointerDownPos = pt;
+        pointerMoved = false;
+        const hit = hitTestNode(pt.x, pt.y);
+        if (hit) {
+          dragMode = 'node';
+          dragNode = hit;
+        } else {
+          dragMode = 'pan';
+          dragNode = null;
+          panStartCam = { ...cam };
+        }
+      };
+
+      const onPointerMove = (e) => {
+        if (!activePointers.has(e.pointerId)) return;
+        const pt = getLocalPoint(e);
+        activePointers.set(e.pointerId, pt);
+
+        if (dragMode === 'pinch' && activePointers.size >= 2) {
+          const pts = Array.from(activePointers.values());
+          const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y) || 1;
+          const nextScale = Math.max(0.45, Math.min(2.4, pinchStartScale * (dist / pinchStartDist)));
+          const midX = (pts[0].x + pts[1].x) / 2;
+          const midY = (pts[0].y + pts[1].y) / 2;
+          cam.scale = nextScale;
+          cam.x = pinchWorldMid.x - (midX - width / 2) / cam.scale;
+          cam.y = pinchWorldMid.y - (midY - height / 2) / cam.scale;
+          draw();
+          return;
+        }
+
+        if (!pointerDownPos) return;
+        const dx = pt.x - pointerDownPos.x;
+        const dy = pt.y - pointerDownPos.y;
+        if (Math.hypot(dx, dy) > 6) pointerMoved = true;
+
+        if (dragMode === 'node' && dragNode && pointerMoved) {
+          const w = screenToWorld(pt.x, pt.y);
+          dragNode.x = w.x;
+          dragNode.y = w.y;
+          savedPositions.set(dragNode.id, { x: w.x, y: w.y });
+          wake();
+        } else if (dragMode === 'pan' && panStartCam) {
+          cam.x = panStartCam.x - dx / cam.scale;
+          cam.y = panStartCam.y - dy / cam.scale;
+          draw();
+        }
+      };
+
+      const onPointerUp = (e) => {
+        activePointers.delete(e.pointerId);
+        if (dragMode === 'node' && dragNode && !pointerMoved) {
+          state.selectedGraphMemoId = dragNode.id;
+          updateGraphDrawer();
+          draw();
+        }
+        if (activePointers.size === 0) {
+          dragMode = null;
+          dragNode = null;
+          panStartCam = null;
+          pointerDownPos = null;
+          if (!isSettled) wake();
+        }
+      };
+      const onWheel = (e) => {
+        e.preventDefault();
+        const pt = getLocalPoint(e);
+        const before = screenToWorld(pt.x, pt.y);
+        const factor = e.deltaY < 0 ? 1.12 : 0.89;
+        cam.scale = Math.max(0.45, Math.min(2.4, cam.scale * factor));
+        cam.x = before.x - (pt.x - width / 2) / cam.scale;
+        cam.y = before.y - (pt.y - height / 2) / cam.scale;
+        targetCam = null;
+        draw();
+      };
+
+      canvas.addEventListener('pointerdown', onPointerDown);
+      canvas.addEventListener('pointermove', onPointerMove);
+      canvas.addEventListener('pointerup', onPointerUp);
+      canvas.addEventListener('pointercancel', onPointerUp);
+      canvas.addEventListener('wheel', onWheel, { passive: false });
+
+      cleanupListeners = () => {
+        canvasEl.removeEventListener('pointerdown', onPointerDown);
+        canvasEl.removeEventListener('pointermove', onPointerMove);
+        canvasEl.removeEventListener('pointerup', onPointerUp);
+        canvasEl.removeEventListener('pointercancel', onPointerUp);
+        canvasEl.removeEventListener('wheel', onWheel);
+      };
+
+      wake();
+    }
+
+    return { mount, destroy, focusNode, zoomBy, resetView: () => fitAll(true), redraw: draw };
+  })();
+
+  function renderThoughtGraphHtml() {
     const activeMemos = state.memos.filter(isActiveLibrarianMemo);
+    const activeIds = new Set(activeMemos.map((m) => m.id));
+    const activeLinks = state.links.filter((l) => activeIds.has(l.sourceId) && activeIds.has(l.targetId));
 
-    const nodes = CATEGORIES.map((cat, idx) => {
-      const angle = (idx / CATEGORIES.length) * Math.PI * 2 - Math.PI / 2;
-      const x = cx + Math.cos(angle) * rx;
-      const y = cy + Math.sin(angle) * ry;
-      const count = activeMemos.filter((m) => m.internalCategory === cat).length;
-      const isSelected = state.selectedCategory === cat;
-      return { cat, x, y, count, isSelected };
-    });
-
-    const linesSvg = nodes
-      .map((n) => {
-        const stroke = n.isSelected
-          ? 'rgba(217, 93, 57, 0.95)'
-          : n.count > 0
-            ? 'rgba(255, 255, 255, 0.28)'
-            : 'rgba(255, 255, 255, 0.1)';
-        const width = n.isSelected ? 2 : 1;
-        return `<line x1="${cx}%" y1="${cy}%" x2="${n.x}%" y2="${n.y}%" stroke="${stroke}" stroke-width="${width}" />`;
-      })
-      .join('');
-
-    const nodeButtons = nodes
-      .map(
-        (n) => `
-        <button
-          type="button"
-          class="mindmap-node ${n.count > 0 ? 'has-items' : ''} ${n.isSelected ? 'selected' : ''}"
-          style="left: ${n.x}%; top: ${n.y}%;"
-          data-action="select-category"
-          data-category="${escapeHtml(n.cat)}"
-        >
-          <span class="mindmap-node-dot"></span>
-          <span>${escapeHtml(n.cat)}</span>
-          ${n.count > 0 ? `<span style="opacity:.85;">${n.count}</span>` : ''}
-        </button>
-      `
-      )
-      .join('');
+    if (activeMemos.length === 0) {
+      return `
+        <section class="plain-card empty-card">
+          <div class="empty-title">아직 연결할 생각이 없어요</div>
+          <div class="empty-sub">오늘 피드에 생각을 두 줄 이상 남기면 비슷한 기록끼리 자동으로 선이 이어집니다.</div>
+        </section>
+      `;
+    }
 
     return `
-      <div class="mindmap-box">
-        <svg class="mindmap-svg">${linesSvg}</svg>
-        <div class="mindmap-center">
-          <div class="mindmap-center-title">오늘 한 장</div>
-          <div class="mindmap-center-count">${activeMemos.length}</div>
+      <div class="graph-box">
+        <canvas id="thought-graph-canvas" class="graph-canvas"></canvas>
+        <div class="graph-hud">생각 ${activeMemos.length}개 · 자동 연결 ${activeLinks.length}개</div>
+        <div class="graph-controls">
+          <button type="button" class="graph-ctrl-btn" data-action="graph-zoom-in" aria-label="확대">+</button>
+          <button type="button" class="graph-ctrl-btn" data-action="graph-zoom-out" aria-label="축소">−</button>
+          <button type="button" class="graph-ctrl-btn" data-action="graph-reset" aria-label="전체 보기" title="전체 보기">⌖</button>
         </div>
-        ${nodeButtons}
       </div>
     `;
+  }
+
+  function renderGraphDrawerHtml() {
+    const activeMemos = state.memos.filter(isActiveLibrarianMemo);
+    if (activeMemos.length === 0) return '';
+    ensureValidSelectedGraphMemo(activeMemos);
+
+    const memoMap = new Map(activeMemos.map((m) => [m.id, m]));
+    const selected = memoMap.get(state.selectedGraphMemoId) || activeMemos[0];
+    if (!selected) return '';
+
+    const backlinks = ThoughtLinkEngine.getBacklinksFor(selected.id, state.links, memoMap);
+    const backlinksHtml = backlinks.length
+      ? `
+        <div class="backlinks-list">
+          ${backlinks
+            .map(({ memo, link }) => {
+              const preview = memo.content.replace(/\s+/g, ' ').trim();
+              const badgePrefix = link.source === 'gemini' ? '✨' : '🔗';
+              return `
+                <div class="backlink-card" data-action="focus-graph-node" data-memo-id="${escapeHtml(memo.id)}">
+                  <div class="backlink-top">
+                    <span class="backlink-reason ${link.source === 'gemini' ? 'is-ai' : ''}">${badgePrefix} ${escapeHtml(link.reason)}</span>
+                    <button type="button" class="jump-link-btn" data-action="jump-memo" data-memo-id="${escapeHtml(memo.id)}">종이 →</button>
+                  </div>
+                  <div class="backlink-preview">${escapeHtml(preview.length > 74 ? `${preview.slice(0, 74)}…` : preview)}</div>
+                  <div class="backlink-meta">${escapeHtml(formatKoreanDate(memo.createdAt, true))} · ${escapeHtml(memo.internalCategory)}</div>
+                </div>
+              `;
+            })
+            .join('')}
+        </div>
+      `
+      : `<div class="sys-label" style="padding:4px 0;">아직 이 생각과 이어진 다른 기록이 없어요. 비슷한 주제의 메모가 쌓이거나 '✨ AI 심화 정리'를 누르면 자동으로 선이 이어집니다.</div>`;
+
+    return `
+      <section class="plain-card drawer-card">
+        <div class="librarian-memo-top">
+          <span class="tag-badge">${escapeHtml(selected.internalCategory)}</span>
+          <span class="sys-label">선택한 생각</span>
+        </div>
+        ${renderLibrarianMemoRow(selected)}
+        <div class="backlinks-section">
+          <div class="backlinks-heading">자동 연결 · 백링크 (${backlinks.length})</div>
+          ${backlinksHtml}
+        </div>
+      </section>
+    `;
+  }
+
+  function updateGraphDrawer() {
+    const slot = document.getElementById('graph-drawer-slot');
+    if (slot) {
+      slot.innerHTML = renderGraphDrawerHtml();
+    }
   }
 
   function renderLibrarianMemoRow(memo) {
@@ -1658,6 +2488,7 @@
   }
 
   function renderLibrarianView() {
+    const isGraphMode = state.librarianMode !== 'themes';
     const headerHtml = `
       <section class="plain-card librarian-header">
         <div class="librarian-top">
@@ -1667,11 +2498,11 @@
           </button>
         </div>
         <div class="sys-label">
-          적은 즉시 투두·체크리스트·아이디어·성찰·일기·잡생각 등으로 자동 정리됩니다. 노드를 눌러 내용을 확인하고 바로 해결해 보세요.
+          별도로 태그를 달지 않아도 비슷한 생각끼리 자동으로 연결됩니다. 그래프를 드래그·확대하고 노드를 눌러 이어진 생각을 탐험해 보세요.
         </div>
         <div class="segmented">
-          <button type="button" class="seg-btn ${state.librarianMode === 'mindMap' ? 'active' : ''}" data-action="set-lib-mode" data-mode="mindMap">마인드맵</button>
-          <button type="button" class="seg-btn ${state.librarianMode === 'themes' ? 'active' : ''}" data-action="set-lib-mode" data-mode="themes">주제별 묶음</button>
+          <button type="button" class="seg-btn ${isGraphMode ? 'active' : ''}" data-action="set-lib-mode" data-mode="graph">생각 그래프</button>
+          <button type="button" class="seg-btn ${!isGraphMode ? 'active' : ''}" data-action="set-lib-mode" data-mode="themes">주제별 묶음</button>
         </div>
       </section>
     `;
@@ -1682,26 +2513,8 @@
     ].join('');
 
     let bodyHtml = '';
-    if (state.librarianMode === 'mindMap') {
-      const catMemos = state.memos
-        .filter((m) => isActiveLibrarianMemo(m) && m.internalCategory === state.selectedCategory)
-        .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
-
-      const drawerHtml = `
-        <section class="plain-card drawer-card">
-          <div class="librarian-memo-top">
-            <span class="tag-badge">${escapeHtml(state.selectedCategory)}</span>
-            <span class="sys-label">${catMemos.length}개의 기록</span>
-          </div>
-          ${
-            catMemos.length
-              ? catMemos.map(renderLibrarianMemoRow).join('')
-              : `<div class="sys-label" style="padding:8px 0;">${state.selectedCategory === '투두리스트' ? '남아 있는 미완료 할 일이 없어요.' : '이 분류에 해당하는 기록이 아직 없어요.'}</div>`
-          }
-        </section>
-      `;
-
-      bodyHtml = renderMindMapHtml() + drawerHtml;
+    if (isGraphMode) {
+      bodyHtml = `${renderThoughtGraphHtml()}<div id="graph-drawer-slot">${renderGraphDrawerHtml()}</div>`;
     } else {
       const activeGroups = state.clusters
         .map((group) => ({
@@ -1928,6 +2741,18 @@
       composerSlotEl.innerHTML = state.activeTab === 'today' ? renderTodayComposerSlot() : '';
     }
     updateScrollTopButton();
+
+    if (state.activeTab === 'librarian' && state.librarianMode !== 'themes') {
+      const graphCanvas = document.getElementById('thought-graph-canvas');
+      if (graphCanvas) {
+        const activeMemos = state.memos.filter(isActiveLibrarianMemo);
+        const activeIds = new Set(activeMemos.map((m) => m.id));
+        const activeLinks = state.links.filter((l) => activeIds.has(l.sourceId) && activeIds.has(l.targetId));
+        ThoughtGraph.mount(graphCanvas, activeMemos, activeLinks);
+      }
+    } else {
+      ThoughtGraph.destroy();
+    }
 
     if (state.activeTab === 'today') {
       const comp = document.getElementById('composer-input');
@@ -2295,6 +3120,26 @@
         case 'set-lib-mode': {
           state.librarianMode = target.dataset.mode;
           render();
+          break;
+        }
+        case 'focus-graph-node': {
+          if (memoId) {
+            state.selectedGraphMemoId = memoId;
+            updateGraphDrawer();
+            ThoughtGraph.focusNode(memoId);
+          }
+          break;
+        }
+        case 'graph-zoom-in': {
+          ThoughtGraph.zoomBy(1.24);
+          break;
+        }
+        case 'graph-zoom-out': {
+          ThoughtGraph.zoomBy(0.8);
+          break;
+        }
+        case 'graph-reset': {
+          ThoughtGraph.resetView();
           break;
         }
         case 'select-category': {
