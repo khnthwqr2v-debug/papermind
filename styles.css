@@ -395,6 +395,13 @@ body.is-composing .scroll-top-row {
   color: var(--ink-sub);
 }
 
+.sheet-header-meta {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
 /* Sheet Checklists Block */
 .sheet-checklist-box {
   background-color: var(--bg);
