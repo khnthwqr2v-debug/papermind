@@ -1682,7 +1682,7 @@
     return `
       <section class="plain-card empty-card">
         <div class="empty-title">오늘의 종이가 아직 비어 있어요</div>
-        <div class="empty-sub">두서없이 적어 내려가도 괜찮아요. 할 일과 주제별 정리는 오늘 한 장이 해드릴게요.</div>
+        <div class="empty-sub">두서없이 적어 내려가도 괜찮아요.<br/>할 일과 주제별 정리는 오늘 한 장이 해드릴게요.</div>
         ${sampleAction}
       </section>
     `;
