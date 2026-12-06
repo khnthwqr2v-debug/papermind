@@ -445,6 +445,62 @@ body.is-composing .scroll-top-row {
   margin-bottom: 2px;
 }
 
+.entry-swipe-wrap {
+  position: relative;
+  overflow: hidden;
+  border-radius: 10px;
+}
+
+.entry-swipe-bg {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  justify-content: flex-end;
+  align-items: stretch;
+  background-color: var(--accent);
+  border-radius: 10px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s ease;
+}
+
+.entry-swipe-wrap.is-swiping .entry-swipe-bg,
+.entry-swipe-wrap.is-open .entry-swipe-bg {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.entry-swipe-delete-btn {
+  border: none;
+  background: transparent;
+  color: #FFFFFF;
+  font-size: calc(var(--sys-size) - 1.5px);
+  font-weight: 700;
+  width: 76px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.entry-swipe-fg {
+  position: relative;
+  z-index: 2;
+  padding: 4px 2px;
+  touch-action: pan-y;
+  background-color: transparent;
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.12s ease;
+}
+
+.entry-swipe-wrap.is-swiping .entry-swipe-fg {
+  transition: none;
+  background-color: var(--sheet-bg);
+}
+
+.entry-swipe-wrap.is-open .entry-swipe-fg {
+  background-color: var(--sheet-bg);
+}
+
 .check-item-wrap {
   display: flex;
   align-items: flex-start;
