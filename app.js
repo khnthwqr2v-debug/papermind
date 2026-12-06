@@ -1168,10 +1168,15 @@
         }
         return `
           ${divider}
-          <article class="entry-item entry-tappable" data-action="start-edit" data-memo-id="${escapeHtml(entry.id)}">
-            <div class="entry-time-subtle">${escapeHtml(formatKoreanTime(entry.createdAt))}</div>
-            <div class="writing-text">${escapeHtml(entry.content)}</div>
-          </article>
+          <div class="entry-swipe-wrap" data-memo-id="${escapeHtml(entry.id)}">
+            <div class="entry-swipe-bg">
+              <button type="button" class="entry-swipe-delete-btn" data-action="swipe-delete-memo" data-memo-id="${escapeHtml(entry.id)}">지우기</button>
+            </div>
+            <article class="entry-item entry-tappable entry-swipe-fg" data-action="start-edit" data-memo-id="${escapeHtml(entry.id)}">
+              <div class="entry-time-subtle">${escapeHtml(formatKoreanTime(entry.createdAt))}</div>
+              <div class="writing-text">${escapeHtml(entry.content)}</div>
+            </article>
+          </div>
         `;
       })
       .join('');
@@ -1813,6 +1818,17 @@
 
   // MARK: - Event Delegation
 
+  let suppressNextTapUntil = 0;
+
+  function closeAllSwipes(exceptWrap = null) {
+    document.querySelectorAll('.entry-swipe-wrap.is-open').forEach((w) => {
+      if (w === exceptWrap) return;
+      w.classList.remove('is-open', 'is-swiping');
+      const fg = w.querySelector('.entry-swipe-fg');
+      if (fg) fg.style.transform = '';
+    });
+  }
+
   function bindGlobalEvents() {
     document.querySelectorAll('.tab-item').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -1826,9 +1842,99 @@
       });
     });
 
-    document.getElementById('main-content')?.addEventListener('scroll', updateScrollTopButton, { passive: true });
+    const mainEl = document.getElementById('main-content');
+    mainEl?.addEventListener('scroll', () => {
+      updateScrollTopButton();
+      closeAllSwipes();
+    }, { passive: true });
+
+    let activeSwipe = null;
+    mainEl?.addEventListener('pointerdown', (e) => {
+      if (e.button && e.button !== 0) return;
+      const fg = e.target.closest('.entry-swipe-fg');
+      if (!fg) {
+        if (!e.target.closest('.entry-swipe-delete-btn')) {
+          closeAllSwipes();
+        }
+        return;
+      }
+      const wrap = fg.closest('.entry-swipe-wrap');
+      if (!wrap) return;
+      const isOpen = wrap.classList.contains('is-open');
+      const baseOffset = isOpen ? -76 : 0;
+      activeSwipe = {
+        wrap,
+        fg,
+        memoId: wrap.dataset.memoId,
+        pointerId: e.pointerId,
+        startX: e.clientX,
+        startY: e.clientY,
+        startOffset: baseOffset,
+        currentX: baseOffset,
+        axis: null
+      };
+    });
+
+    mainEl?.addEventListener('pointermove', (e) => {
+      if (!activeSwipe || e.pointerId !== activeSwipe.pointerId) return;
+      const dx = e.clientX - activeSwipe.startX;
+      const dy = e.clientY - activeSwipe.startY;
+
+      if (!activeSwipe.axis) {
+        if (Math.abs(dy) > 8 && Math.abs(dy) > Math.abs(dx)) {
+          activeSwipe = null;
+          return;
+        }
+        if (Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(dy)) {
+          activeSwipe.axis = 'x';
+          closeAllSwipes(activeSwipe.wrap);
+          activeSwipe.wrap.classList.add('is-swiping');
+          try {
+            activeSwipe.fg.setPointerCapture?.(e.pointerId);
+          } catch {
+            // ignore
+          }
+        } else {
+          return;
+        }
+      }
+
+      if (activeSwipe.axis === 'x') {
+        const nextX = Math.max(-145, Math.min(0, activeSwipe.startOffset + dx));
+        activeSwipe.currentX = nextX;
+        activeSwipe.fg.style.transform = `translateX(${nextX}px)`;
+      }
+    });
+
+    const finishSwipe = (e) => {
+      if (!activeSwipe || e.pointerId !== activeSwipe.pointerId) return;
+      const swipe = activeSwipe;
+      activeSwipe = null;
+
+      if (swipe.axis !== 'x') return;
+      suppressNextTapUntil = Date.now() + 260;
+      swipe.wrap.classList.remove('is-swiping');
+
+      if (swipe.currentX <= -122) {
+        swipe.fg.style.transform = 'translateX(-100%)';
+        setTimeout(() => {
+          deleteMemo(swipe.memoId);
+          showToast('기록을 지웠어요.');
+        }, 120);
+      } else if (swipe.currentX <= -36) {
+        swipe.wrap.classList.add('is-open');
+        swipe.fg.style.transform = 'translateX(-76px)';
+      } else {
+        swipe.wrap.classList.remove('is-open');
+        swipe.fg.style.transform = '';
+      }
+    };
+
+    mainEl?.addEventListener('pointerup', finishSwipe);
+    mainEl?.addEventListener('pointercancel', finishSwipe);
 
     document.getElementById('app-shell').addEventListener('click', (e) => {
+      if (Date.now() < suppressNextTapUntil) return;
       const target = e.target.closest('[data-action]');
       if (!target) return;
 
@@ -1864,12 +1970,23 @@
           break;
         }
         case 'start-edit': {
+          const wrap = target.closest('.entry-swipe-wrap');
+          if (wrap && wrap.classList.contains('is-open')) {
+            closeAllSwipes();
+            break;
+          }
+          closeAllSwipes();
           const memo = state.memos.find((m) => m.id === memoId);
           if (memo) {
             state.editingMemoID = memo.id;
             state.editingText = memo.content;
             render();
           }
+          break;
+        }
+        case 'swipe-delete-memo': {
+          deleteMemo(memoId);
+          showToast('기록을 지웠어요.');
           break;
         }
         case 'cancel-edit': {
