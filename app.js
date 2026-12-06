@@ -672,14 +672,15 @@
       lastViewedAt: m.lastViewedAt || m.createdAt || new Date().toISOString(),
       aiCategory: !m.migratedV2 ? fallbackCat : (m.aiCategory || cat),
       internalCategory: cat,
+      categorySource: m.categorySource || 'local',
       checklistItems: checklists,
       migratedV2: true
     };
   }
 
   function saveMemos() {
-    safeSet(STORAGE_KEYS.memos, JSON.stringify(state.memos));
     refreshLocalOrganization();
+    safeSet(STORAGE_KEYS.memos, JSON.stringify(state.memos));
   }
 
   function saveSettings() {
@@ -704,14 +705,56 @@
       safeSet(STORAGE_KEYS.clusters, '[]');
       return;
     }
-    const result = organizeLocally(state.memos);
+
+    // 로컬 분류 대상 메모만 재분류하고, Gemini가 분류한 메모(categorySource === 'gemini')는 보존
     for (const memo of state.memos) {
-      if (result.classifications[memo.id]) {
-        memo.internalCategory = result.classifications[memo.id];
-        memo.aiCategory = result.classifications[memo.id];
+      if (memo.categorySource !== 'gemini') {
+        const localCat = MemoClassifier.classify(memo.content, memo.checklistItems);
+        memo.internalCategory = localCat;
+        memo.aiCategory = localCat;
       }
     }
-    state.clusters = result.groups;
+
+    const hasGeminiClusters = state.clusters.length > 0 && state.clusters.some((g) => g.source === 'gemini');
+    if (hasGeminiClusters) {
+      const validIds = new Set(state.memos.map((m) => m.id));
+      const clusteredIds = new Set();
+      state.clusters = state.clusters
+        .map((g) => {
+          const kept = (g.memoIDs || []).filter((id) => validIds.has(id));
+          kept.forEach((id) => clusteredIds.add(id));
+          return { ...g, memoIDs: kept };
+        })
+        .filter((g) => g.memoIDs.length > 0);
+
+      // 새로 추가되어 아직 어떤 Gemini 그룹에도 없는 메모는 로컬 서가에 보충
+      const unclustered = state.memos.filter((m) => !clusteredIds.has(m.id));
+      if (unclustered.length > 0) {
+        const extraGroups = organizeLocally(unclustered).groups;
+        state.clusters = [...extraGroups, ...state.clusters];
+      }
+    } else {
+      const grouped = {};
+      for (const memo of state.memos) {
+        const cat = memo.internalCategory || MemoClassifier.classify(memo.content, memo.checklistItems);
+        if (!grouped[cat]) grouped[cat] = [];
+        grouped[cat].push(memo);
+      }
+      state.clusters = CATEGORIES
+        .filter((cat) => grouped[cat] && grouped[cat].length > 0)
+        .map((cat) => {
+          const [themeTitle, summary] = CATEGORY_SUMMARY_MAP[cat] || [cat, '분류된 메모 모음입니다.'];
+          return {
+            id: generateId(),
+            themeTitle,
+            summary,
+            categoryTag: cat,
+            memoIDs: grouped[cat].map((m) => m.id),
+            source: 'local'
+          };
+        });
+    }
+
     safeSet(STORAGE_KEYS.clusters, JSON.stringify(state.clusters));
     ensureValidSelectedCategory();
   }
@@ -730,6 +773,46 @@
 
   // MARK: - Actions
 
+  function enrichMemoWithGemini(memoId, text, toastMessage) {
+    const apiKey = state.geminiKey.trim();
+    if (!apiKey) return;
+    const ignoredSet = new Set(state.ignoredTodoPhrases);
+
+    analyzeMemoWithGemini(text, apiKey, state.ignoredTodoPhrases, state.settings.geminiModel).then((analysis) => {
+      if (!analysis) return;
+      const target = state.memos.find((m) => m.id === memoId);
+      if (!target) return;
+
+      let changed = false;
+      if (analysis.proofreadText && analysis.proofreadText !== target.content) {
+        target.content = analysis.proofreadText;
+        changed = true;
+      }
+      if (Array.isArray(analysis.todos)) {
+        const prevDone = new Map(target.checklistItems.map((c) => [c.title, c.isCompleted]));
+        const filtered = analysis.todos.filter((t) => !ignoredSet.has(t));
+        target.checklistItems = filtered.map((t) => ({
+          id: generateId(),
+          title: t,
+          isCompleted: prevDone.get(t) || false,
+          source: 'gemini'
+        }));
+        changed = true;
+      }
+      if (analysis.category) {
+        target.internalCategory = analysis.category;
+        target.aiCategory = analysis.category;
+        target.categorySource = 'gemini';
+        changed = true;
+      }
+      if (changed) {
+        saveMemos();
+        render();
+        if (toastMessage) showToast(toastMessage);
+      }
+    });
+  }
+
   function addMemo(rawText, customDate = null) {
     const cleaned = KoreanSpellHelper.quickFix(rawText);
     if (!cleaned) return;
@@ -747,6 +830,7 @@
       lastViewedAt: now.toISOString(),
       aiCategory: category,
       internalCategory: category,
+      categorySource: 'local',
       checklistItems: checklists,
       migratedV2: true
     };
@@ -766,40 +850,7 @@
       setTimeout(updateScrollTopButton, 120);
     }
 
-    if (state.geminiKey.trim()) {
-      analyzeMemoWithGemini(cleaned, state.geminiKey.trim(), state.ignoredTodoPhrases, state.settings.geminiModel).then((analysis) => {
-        if (!analysis) return;
-        const target = state.memos.find((m) => m.id === memoId);
-        if (!target) return;
-
-        let changed = false;
-        if (analysis.proofreadText && analysis.proofreadText !== target.content) {
-          target.content = analysis.proofreadText;
-          changed = true;
-        }
-        if (Array.isArray(analysis.todos)) {
-          const prevDone = new Map(target.checklistItems.map((c) => [c.title, c.isCompleted]));
-          const filtered = analysis.todos.filter((t) => !ignoredSet.has(t));
-          target.checklistItems = filtered.map((t) => ({
-            id: generateId(),
-            title: t,
-            isCompleted: prevDone.get(t) || false,
-            source: 'gemini'
-          }));
-          changed = true;
-        }
-        if (analysis.category) {
-          target.internalCategory = analysis.category;
-          target.aiCategory = analysis.category;
-          changed = true;
-        }
-        if (changed) {
-          saveMemos();
-          render();
-          showToast('Gemini AI가 문맥과 할 일을 정확히 정리했어요.');
-        }
-      });
-    }
+    enrichMemoWithGemini(memoId, cleaned, 'Gemini AI가 문맥과 할 일을 정확히 정리했어요.');
   }
 
   function updateMemo(memoId, newText) {
@@ -822,11 +873,14 @@
     memo.checklistItems = nextItems;
     memo.internalCategory = category;
     memo.aiCategory = category;
+    memo.categorySource = 'local';
 
     state.editingMemoID = null;
     state.editingText = '';
     saveMemos();
     render();
+
+    enrichMemoWithGemini(memoId, cleaned, '수정한 내용을 Gemini AI가 다듬었어요.');
   }
 
   function deleteMemo(memoId) {
@@ -996,13 +1050,18 @@
   }
 
   function applyLibrarianResult(result) {
+    const catSource = result.usedLocal ? 'local' : 'gemini';
     for (const memo of state.memos) {
       if (result.classifications[memo.id]) {
         memo.internalCategory = result.classifications[memo.id];
         memo.aiCategory = result.classifications[memo.id];
+        memo.categorySource = catSource;
       }
     }
-    state.clusters = result.groups;
+    state.clusters = (result.groups || []).map((g) => ({
+      ...g,
+      source: catSource
+    }));
     safeSet(STORAGE_KEYS.memos, JSON.stringify(state.memos));
     safeSet(STORAGE_KEYS.clusters, JSON.stringify(state.clusters));
     ensureValidSelectedCategory();
@@ -1138,7 +1197,6 @@
       showToast('자정이 지나 오늘의 새 종이를 펼쳤어요.');
     }
   }
-
   // MARK: - Shared Card Renderers
 
   function renderDailyPaperSheet(entries, { date, titleOverride = null }) {
@@ -1626,7 +1684,7 @@
               <span class="tag-badge">${escapeHtml(memo.internalCategory)}</span>
               <span class="sys-label">${escapeHtml(formatKoreanDate(memo.createdAt, true))}</span>
             </div>
-            <div class="writing-text">${escapeHtml(memo.content)}</div>
+            ${memo.checklistItems.length > 0 ? '' : `<div class="writing-text">${escapeHtml(memo.content)}</div>`}
             ${
               memo.checklistItems.length
                 ? `
@@ -1917,10 +1975,12 @@
       });
       keyInp?.addEventListener('input', (e) => {
         state.geminiKey = e.target.value.trim().replace(/^["']|["']$/g, '');
+        state.workingGeminiModel = '';
         safeSet(STORAGE_KEYS.geminiKey, state.geminiKey);
       });
       keyInp?.addEventListener('change', (e) => {
         state.geminiKey = e.target.value.trim().replace(/^["']|["']$/g, '');
+        state.workingGeminiModel = '';
         safeSet(STORAGE_KEYS.geminiKey, state.geminiKey);
         showToast(state.geminiKey ? 'Gemini API Key를 저장했어요.' : 'API Key를 비웠어요.');
       });
@@ -2202,6 +2262,9 @@
         case 'clear-all': {
           if (confirm('저장된 모든 기록을 삭제할까요? 이 작업은 되돌릴 수 없습니다.')) {
             state.memos = [];
+            state.lastDeleted = null;
+            state.searchQuery = '';
+            state.editingMemoID = null;
             saveMemos();
             render();
             showToast('모든 기록을 비웠어요.');
