@@ -860,6 +860,8 @@ body.is-composing .scroll-top-row {
 .graph-box {
   position: relative;
   height: 340px;
+  min-height: 340px;
+  flex-shrink: 0;
   border-radius: 20px;
   background-color: #1E1D1C;
   background-image: radial-gradient(rgba(255, 255, 255, 0.08) 1px, transparent 1px);
@@ -1295,4 +1297,4 @@ body.is-composing .scroll-top-row {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  }
+}
