@@ -565,6 +565,8 @@
     isClustering: false,
     editingMemoID: null,
     editingText: '',
+    lastDeleted: null,
+    searchQuery: '',
     collapseSheetChecklists: false,
     showCompletedChecks: false,
     calendarMonth: new Date(new Date().getFullYear(), new Date().getMonth(), 1),
@@ -828,12 +830,35 @@
   }
 
   function deleteMemo(memoId) {
-    state.memos = state.memos.filter((m) => m.id !== memoId);
+    const idx = state.memos.findIndex((m) => m.id === memoId);
+    if (idx === -1) return;
+    const removed = state.memos[idx];
+    state.lastDeleted = {
+      memo: JSON.parse(JSON.stringify(removed)),
+      index: idx
+    };
+    state.memos.splice(idx, 1);
     if (state.editingMemoID === memoId) {
       state.editingMemoID = null;
     }
     saveMemos();
     render();
+    showToast('기록을 지웠어요.', {
+      actionLabel: '실행 취소',
+      onAction: undoDeleteMemo,
+      durationMs: 4200
+    });
+  }
+
+  function undoDeleteMemo() {
+    if (!state.lastDeleted?.memo) return;
+    const { memo, index } = state.lastDeleted;
+    state.lastDeleted = null;
+    const insertAt = Math.max(0, Math.min(index, state.memos.length));
+    state.memos.splice(insertAt, 0, memo);
+    saveMemos();
+    render();
+    showToast('삭제를 취소했어요.');
   }
 
   function toggleChecklistItem(memoId, itemId) {
@@ -1071,15 +1096,34 @@
   }
 
   let toastTimer = null;
-  function showToast(msg) {
+  function showToast(msg, options = {}) {
     const el = document.getElementById('toast-banner');
     if (!el) return;
-    el.textContent = msg;
+    const { actionLabel = '', onAction = null, durationMs = 2800 } = options;
+
+    el.innerHTML = '';
+    const msgSpan = document.createElement('span');
+    msgSpan.textContent = msg;
+    el.appendChild(msgSpan);
+
+    if (actionLabel && typeof onAction === 'function') {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'toast-action-btn';
+      btn.textContent = actionLabel;
+      btn.addEventListener('click', () => {
+        clearTimeout(toastTimer);
+        el.classList.add('hidden');
+        onAction();
+      });
+      el.appendChild(btn);
+    }
+
     el.classList.remove('hidden');
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => {
       el.classList.add('hidden');
-    }, 2800);
+    }, durationMs);
   }
 
   // MARK: - Midnight Auto-Rollover
@@ -1251,7 +1295,39 @@
     `;
   }
 
-  function renderAllRecordsView() {
+  function renderAllRecordsBody() {
+    const q = state.searchQuery.trim().toLowerCase();
+    if (q) {
+      const matched = state.memos.filter((m) => {
+        if (m.content.toLowerCase().includes(q)) return true;
+        return m.checklistItems.some((c) => c.title.toLowerCase().includes(q));
+      });
+
+      if (matched.length === 0) {
+        return `
+          <section class="plain-card empty-card">
+            <div class="empty-title">일치하는 기록이 없어요</div>
+            <div class="empty-sub">"${escapeHtml(state.searchQuery.trim())}"에 해당하는 메모나 할 일을 찾지 못했습니다.</div>
+          </section>
+        `;
+      }
+
+      const byDay = new Map();
+      for (const m of matched) {
+        const key = toDayKey(m.createdAt);
+        if (!byDay.has(key)) byDay.set(key, []);
+        byDay.get(key).push(m);
+      }
+      const sortedDays = [...byDay.keys()].sort((a, b) => (a < b ? 1 : -1));
+
+      return `
+        <div class="status-banner">검색 결과 · ${matched.length}개의 기록</div>
+        ${sortedDays
+          .map((dayKey) => renderDailyPaperSheet(byDay.get(dayKey), { date: parseDayKey(dayKey) }))
+          .join('')}
+      `;
+    }
+
     const year = state.calendarMonth.getFullYear();
     const month = state.calendarMonth.getMonth();
     const firstDay = new Date(year, month, 1);
@@ -1306,6 +1382,30 @@
       `;
 
     return calendarHtml + sheetHtml;
+  }
+
+  function renderAllRecordsView() {
+    const searchHtml = `
+      <div class="plain-card search-bar-card">
+        <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+        <input
+          id="all-search-input"
+          class="search-input"
+          type="search"
+          placeholder="기록 내용이나 할 일 검색..."
+          value="${escapeHtml(state.searchQuery)}"
+        />
+        <button
+          type="button"
+          id="btn-clear-search"
+          class="search-clear-btn ${state.searchQuery ? '' : 'hidden'}"
+          data-action="clear-search"
+          aria-label="검색어 지우기"
+        >×</button>
+      </div>
+    `;
+
+    return `${searchHtml}<div id="all-records-body" class="all-records-body">${renderAllRecordsBody()}</div>`;
   }
 
   function isActiveLibrarianMemo(memo) {
@@ -1758,6 +1858,17 @@
       document.documentElement.style.removeProperty('--app-height');
     }
 
+    if (state.activeTab === 'all') {
+      const searchInp = document.getElementById('all-search-input');
+      const clearBtn = document.getElementById('btn-clear-search');
+      const bodyEl = document.getElementById('all-records-body');
+      searchInp?.addEventListener('input', (e) => {
+        state.searchQuery = e.target.value;
+        if (clearBtn) clearBtn.classList.toggle('hidden', !state.searchQuery);
+        if (bodyEl) bodyEl.innerHTML = renderAllRecordsBody();
+      });
+    }
+
     if (state.editingMemoID) {
       const editInput = document.getElementById('inline-edit-input');
       if (editInput) {
@@ -1919,7 +2030,6 @@
         swipe.fg.style.transform = 'translateX(-100%)';
         setTimeout(() => {
           deleteMemo(swipe.memoId);
-          showToast('기록을 지웠어요.');
         }, 120);
       } else if (swipe.currentX <= -36) {
         swipe.wrap.classList.add('is-open');
@@ -1986,7 +2096,17 @@
         }
         case 'swipe-delete-memo': {
           deleteMemo(memoId);
-          showToast('기록을 지웠어요.');
+          break;
+        }
+        case 'clear-search': {
+          state.searchQuery = '';
+          const searchInp = document.getElementById('all-search-input');
+          const clearBtn = document.getElementById('btn-clear-search');
+          const bodyEl = document.getElementById('all-records-body');
+          if (searchInp) searchInp.value = '';
+          if (clearBtn) clearBtn.classList.add('hidden');
+          if (bodyEl) bodyEl.innerHTML = renderAllRecordsBody();
+          searchInp?.focus();
           break;
         }
         case 'cancel-edit': {
