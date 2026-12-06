@@ -1,9 +1,9 @@
-const CACHE_NAME = 'oneul-han-jang-v16';
+const CACHE_NAME = 'oneul-han-jang-v17';
 const ASSETS = [
   './',
   './index.html',
-  './styles.css',
-  './app.js',
+  './styles.css?v=17',
+  './app.js?v=17',
   './manifest.webmanifest',
   './apple-touch-icon.png',
   './icon-192.png',
@@ -40,6 +40,6 @@ self.addEventListener('fetch', (event) => {
         }
         return response;
       })
-      .catch(() => caches.match(request).then((cached) => cached || caches.match('./index.html')))
+      .catch(() => caches.match(request, { ignoreSearch: true }).then((cached) => cached || caches.match('./index.html')))
   );
 });
