@@ -692,6 +692,13 @@ body.is-composing .scroll-top-row {
   color: var(--ink);
   outline: none;
   padding: 2px 0;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.search-input::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
 }
 
 .search-input::placeholder {
