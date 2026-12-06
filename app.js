@@ -6,7 +6,8 @@
     settings: 'papermind_web_settings_v1',
     geminiKey: 'papermind_web_gemini_key_v1',
     clusters: 'papermind_web_clusters_v1',
-    ignoredTodos: 'papermind_web_ignored_todos_v1'
+    ignoredTodos: 'papermind_web_ignored_todos_v1',
+    onboardingDone: 'papermind_web_onboarding_done_v1'
   };
 
   const CATEGORIES = [
@@ -606,8 +607,10 @@
       state.ignoredTodoPhrases = [];
     }
 
+    let hadStoredMemos = false;
     try {
       const rawMemos = safeGet(STORAGE_KEYS.memos);
+      hadStoredMemos = rawMemos !== null;
       if (rawMemos) {
         const parsed = JSON.parse(rawMemos);
         if (Array.isArray(parsed)) {
@@ -616,6 +619,14 @@
       }
     } catch {
       state.memos = [];
+    }
+
+    const isFirstVisit = !hadStoredMemos && !safeGet(STORAGE_KEYS.onboardingDone);
+    if (isFirstVisit) {
+      state.memos = createOnboardingMemos();
+      safeSet(STORAGE_KEYS.onboardingDone, '1');
+    } else if (!safeGet(STORAGE_KEYS.onboardingDone)) {
+      safeSet(STORAGE_KEYS.onboardingDone, '1');
     }
 
     try {
@@ -640,6 +651,9 @@
     }
 
     refreshLocalOrganization();
+    if (isFirstVisit) {
+      safeSet(STORAGE_KEYS.memos, JSON.stringify(state.memos));
+    }
   }
 
   function normalizeMemo(m) {
@@ -674,7 +688,8 @@
       internalCategory: cat,
       categorySource: m.categorySource || 'local',
       checklistItems: checklists,
-      migratedV2: true
+      migratedV2: true,
+      isGuide: Boolean(m.isGuide)
     };
   }
 
@@ -874,6 +889,7 @@
     memo.internalCategory = category;
     memo.aiCategory = category;
     memo.categorySource = 'local';
+    memo.isGuide = false;
 
     state.editingMemoID = null;
     state.editingText = '';
@@ -1067,6 +1083,66 @@
     ensureValidSelectedCategory();
   }
 
+  function createOnboardingMemos() {
+    const now = new Date();
+    const todayFloor = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const todayMinutesAgo = (mins) =>
+      new Date(Math.max(todayFloor, now.getTime() - mins * 60 * 1000)).toISOString();
+
+    const guideDrafts = [
+      {
+        content:
+          '오늘 한 장에 오신 걸 환영해요! 위 동그라미를 눌러 체크박스를 직접 체험해 보고, 아래 세팅을 따라 나만의 종이 메모장을 맞춰 보세요.',
+        createdAt: todayMinutesAgo(2),
+        lastViewedAt: todayMinutesAgo(2),
+        isGuide: true,
+        migratedV2: true,
+        checklistItems: [
+          { title: '이 동그라미를 눌러 완료 체크 체험해보기', isCompleted: false, source: 'local' },
+          { title: "아이폰 Safari 공유 → '홈 화면에 추가' 하기", isCompleted: false, source: 'local' }
+        ]
+      },
+      {
+        content:
+          "아이폰에서는 일반 Safari와 '홈 화면에 추가' 앱의 기록이 따로 저장돼요. 먼저 홈 화면에 추가해 둔 뒤 기록하면 안전해요.\n다 읽은 안내 메모는 왼쪽으로 슬라이드(←)하거나 눌러서 지울 수 있고, 아래 입력 칸에 오늘의 첫 생각을 바로 이어 적을 수 있어요.",
+        createdAt: todayMinutesAgo(1),
+        lastViewedAt: todayMinutesAgo(1),
+        isGuide: true,
+        migratedV2: true,
+        checklistItems: [
+          { title: '설정 탭에서 글자체·크기 취향대로 고르기', isCompleted: false, source: 'local' },
+          { title: '(선택) 설정에서 무료 Gemini API 키로 AI 사서 켜기', isCompleted: false, source: 'local' }
+        ]
+      }
+    ];
+
+    return guideDrafts.map((draft) => normalizeMemo(draft));
+  }
+
+  function clearGuideMemos() {
+    const before = state.memos.length;
+    state.memos = state.memos.filter((m) => !m.isGuide);
+    if (state.memos.length === before) return;
+    if (state.editingMemoID && !state.memos.some((m) => m.id === state.editingMemoID)) {
+      state.editingMemoID = null;
+      state.editingText = '';
+    }
+    saveMemos();
+    render();
+    showToast('시작 가이드를 비웠어요. 이제 오늘의 기록을 적어보세요!');
+  }
+
+  function showOnboardingGuide() {
+    const nonGuideMemos = state.memos.filter((m) => !m.isGuide);
+    state.memos = [...createOnboardingMemos(), ...nonGuideMemos];
+    state.activeTab = 'today';
+    state.editingMemoID = null;
+    safeSet(STORAGE_KEYS.onboardingDone, '1');
+    saveMemos();
+    render();
+    showToast('오늘의 종이에 시작 가이드를 불러왔어요.');
+  }
+
   function loadSampleMemos() {
     const now = new Date();
     const hoursAgo = (h) => new Date(now.getTime() - h * 3600 * 1000).toISOString();
@@ -1197,6 +1273,7 @@
       showToast('자정이 지나 오늘의 새 종이를 펼쳤어요.');
     }
   }
+
   // MARK: - Shared Card Renderers
 
   function renderDailyPaperSheet(entries, { date, titleOverride = null }) {
@@ -1275,7 +1352,7 @@
               <button type="button" class="entry-swipe-delete-btn" data-action="swipe-delete-memo" data-memo-id="${escapeHtml(entry.id)}">지우기</button>
             </div>
             <article class="entry-item entry-tappable entry-swipe-fg" data-action="start-edit" data-memo-id="${escapeHtml(entry.id)}">
-              <div class="entry-time-subtle">${escapeHtml(formatKoreanTime(entry.createdAt))}</div>
+              <div class="entry-time-subtle">${escapeHtml(formatKoreanTime(entry.createdAt))}${entry.isGuide ? ' · 시작 가이드' : ''}</div>
               <div class="writing-text">${escapeHtml(entry.content)}</div>
             </article>
           </div>
@@ -1283,11 +1360,16 @@
       })
       .join('');
 
+    const hasGuideMemos = sorted.some((m) => m.isGuide);
+
     return `
       <section class="paper-surface sheet-card">
         <div class="sheet-header">
           <h2 class="sheet-title">${escapeHtml(title)}</h2>
-          <span class="sheet-count">${sorted.length}개의 기록</span>
+          <div class="sheet-header-meta">
+            ${hasGuideMemos ? '<button type="button" class="sheet-mini-toggle" data-action="clear-guide-memos">가이드 비우기</button>' : ''}
+            <span class="sheet-count">${sorted.length}개의 기록</span>
+          </div>
         </div>
         ${checklistHtml}
         <div class="entries-list">${entriesHtml}</div>
@@ -1782,6 +1864,7 @@
           <button type="button" class="btn-primary" style="padding:7px 14px; font-size:12.5px;" data-action="copy-share-link">내 세팅 포함 공유 링크 복사</button>
           <button type="button" class="btn-secondary" data-action="export-backup">JSON 백업 저장</button>
           <button type="button" class="btn-secondary" data-action="import-backup">백업 불러오기</button>
+          <button type="button" class="btn-secondary" data-action="show-guide">시작 가이드 보기</button>
           <button type="button" class="btn-secondary" data-action="load-sample">예시 기록 채우기</button>
           <button type="button" class="btn-secondary" style="color:var(--accent);" data-action="clear-all">전체 기록 비우기</button>
         </div>
@@ -2253,6 +2336,14 @@
         }
         case 'import-backup': {
           document.getElementById('import-file-input')?.click();
+          break;
+        }
+        case 'clear-guide-memos': {
+          clearGuideMemos();
+          break;
+        }
+        case 'show-guide': {
+          showOnboardingGuide();
           break;
         }
         case 'load-sample': {
