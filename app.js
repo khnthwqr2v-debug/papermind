@@ -1092,7 +1092,7 @@
     const guideDrafts = [
       {
         content:
-          '오늘 한 장에 오신 걸 환영해요! 위 동그라미를 눌러 체크박스를 직접 체험해 보고, 아래 세팅을 따라 나만의 종이 메모장을 맞춰 보세요.',
+          '오늘 한 장에 오신 걸 환영해요! 두서없이 적어 내려가도 괜찮아요. 할 일과 주제별 정리는 오늘 한 장이 해드릴게요.\n위 동그라미를 눌러 체크박스를 직접 체험해 보고, 아래 세팅을 따라 나만의 종이 메모장을 맞춰 보세요.',
         createdAt: todayMinutesAgo(2),
         lastViewedAt: todayMinutesAgo(2),
         isGuide: true,
@@ -1395,7 +1395,7 @@
     return `
       <section class="plain-card empty-card">
         <div class="empty-title">오늘의 종이가 아직 비어 있어요</div>
-        <div class="empty-sub">아래 입력 칸에 한 줄 적고 '기록'을 누르면 오늘의 종이 한 장에 차례대로 이어집니다.</div>
+        <div class="empty-sub">두서없이 적어 내려가도 괜찮아요. 할 일과 주제별 정리는 오늘 한 장이 해드릴게요.</div>
         ${sampleAction}
       </section>
     `;
