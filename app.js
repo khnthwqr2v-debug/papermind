@@ -8,7 +8,8 @@
     clusters: 'papermind_web_clusters_v1',
     links: 'papermind_web_links_v1',
     ignoredTodos: 'papermind_web_ignored_todos_v1',
-    onboardingDone: 'papermind_web_onboarding_done_v1'
+    onboardingDone: 'papermind_web_onboarding_done_v1',
+    lastMemoryId: 'papermind_web_last_memory_id_v1'
   };
 
   const CATEGORIES = [
@@ -599,7 +600,8 @@
     calendarMonth: new Date(new Date().getFullYear(), new Date().getMonth(), 1),
     selectedDayKey: toDayKey(new Date()),
     currentDayKey: toDayKey(new Date()),
-    pendingFocusComposer: false
+    pendingFocusComposer: false,
+    memoryPopupMemoId: null
   };
 
   // MARK: - Persistence
@@ -1196,6 +1198,7 @@
     state.lastDeleted = {
       memo: JSON.parse(JSON.stringify(removed)),
       index: idx
+      
     };
     state.memos.splice(idx, 1);
     if (state.editingMemoID === memoId) {
@@ -1541,13 +1544,13 @@
       },
       {
         content: '아이디어: 잠금 화면에서 바로 한 줄 메모를 남길 수 있는 단축어 연결하기.',
-        createdAt: daysAgo(2),
-        lastViewedAt: daysAgo(2)
+        createdAt: daysAgo(8),
+        lastViewedAt: daysAgo(8)
       },
       {
         content: '요즘 너무 급하게만 달린 것 같아 아쉬웠다. 매일 10분이라도 천천히 하루를 돌아보는 성찰의 시간을 갖고 싶다.',
-        createdAt: daysAgo(3),
-        lastViewedAt: daysAgo(3)
+        createdAt: daysAgo(11),
+        lastViewedAt: daysAgo(11)
       },
       {
         content: '외출 전 점검 체크리스트: 지갑 챙기기, 차 키 확인하기, 보조배터리 넣기',
@@ -2670,60 +2673,174 @@
     return headerHtml + banners + bodyHtml;
   }
 
-  function getDormantMemos() {
+  function getPendingTodoMemos() {
+    return state.memos
+      .filter((m) => Array.isArray(m.checklistItems) && m.checklistItems.some((c) => !c.isCompleted))
+      .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+  }
+
+  function getPendingTodoCount() {
+    let total = 0;
+    for (const m of state.memos) {
+      if (!Array.isArray(m.checklistItems)) continue;
+      for (const c of m.checklistItems) {
+        if (!c.isCompleted) total++;
+      }
+    }
+    return total;
+  }
+
+  function getDormantReflectionMemos() {
     const now = new Date();
     return state.memos
-      .filter((m) => daysBetween(m.lastViewedAt, now) >= 7)
+      .filter((m) => daysBetween(m.lastViewedAt, now) >= 7 && (!m.checklistItems || m.checklistItems.length === 0))
       .sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
   }
 
+  function pickNextDormantReflection(excludeId = null) {
+    const list = getDormantReflectionMemos();
+    if (list.length === 0) return null;
+    if (list.length === 1) {
+      safeSet(STORAGE_KEYS.lastMemoryId, list[0].id);
+      return list[0];
+    }
+    const lastId = excludeId || safeGet(STORAGE_KEYS.lastMemoryId);
+    const pool = list.filter((m) => m.id !== lastId);
+    const chosen = (pool.length ? pool : list)[Math.floor(Math.random() * (pool.length ? pool.length : list.length))];
+    safeSet(STORAGE_KEYS.lastMemoryId, chosen.id);
+    return chosen;
+  }
+
+  function openMemoryPopup(excludeId = null) {
+    const picked = pickNextDormantReflection(excludeId);
+    if (!picked) return;
+    state.memoryPopupMemoId = picked.id;
+    renderMemoryModal();
+  }
+
+  function closeMemoryPopup() {
+    state.memoryPopupMemoId = null;
+    renderMemoryModal();
+  }
+
+  function renderMemoryModal() {
+    const slot = document.getElementById('memory-modal-slot');
+    if (!slot) return;
+    if (!state.memoryPopupMemoId) {
+      slot.innerHTML = '';
+      return;
+    }
+    const memo = state.memos.find((m) => m.id === state.memoryPopupMemoId);
+    if (!memo) {
+      state.memoryPopupMemoId = null;
+      slot.innerHTML = '';
+      return;
+    }
+    const reflections = getDormantReflectionMemos();
+    const ageDays = Math.max(7, daysBetween(memo.createdAt, new Date()));
+
+    slot.innerHTML = `
+      <div class="memory-modal-backdrop" data-action="close-memory-popup-backdrop">
+        <section class="paper-surface memory-modal-card" role="dialog" aria-modal="true" aria-label="잠든 기록 꺼내보기">
+          <div class="memory-modal-eyebrow">
+            <span class="memory-modal-kicker">🕰️ ${ageDays}일 전의 생각</span>
+            <span class="tag-badge">${escapeHtml(memo.internalCategory)}</span>
+          </div>
+          <div class="sys-label">${escapeHtml(formatKoreanDate(memo.createdAt, true))}</div>
+          <div class="memory-modal-body">
+            <div class="writing-text">${escapeHtml(memo.content)}</div>
+          </div>
+          <div class="memory-modal-actions">
+            <div>
+              ${
+                reflections.length > 1
+                  ? `<button type="button" class="btn-secondary" data-action="rotate-memory-popup">다른 기록 ↻</button>`
+                  : ''
+              }
+            </div>
+            <div style="display:flex; gap:8px;">
+              <button type="button" class="btn-secondary" data-action="close-memory-popup">닫기</button>
+              <button type="button" class="btn-primary" style="padding:6px 13px; font-size:12px;" data-action="jump-from-memory-popup" data-memo-id="${escapeHtml(memo.id)}">종이로 이동</button>
+            </div>
+          </div>
+        </section>
+      </div>
+    `;
+  }
+
+  function maybeAutoOpenMemoryPopup() {
+    try {
+      if (sessionStorage.getItem('papermind_memory_popup_shown') === '1') return;
+    } catch {
+      // ignore
+    }
+    const reflections = getDormantReflectionMemos();
+    if (reflections.length === 0) return;
+    try {
+      sessionStorage.setItem('papermind_memory_popup_shown', '1');
+    } catch {
+      // ignore
+    }
+    openMemoryPopup();
+  }
+
   function renderDormantView() {
-    const dormant = getDormantMemos();
-    if (dormant.length === 0) {
+    const pendingMemos = getPendingTodoMemos();
+    const pendingCount = getPendingTodoCount();
+    const reflections = getDormantReflectionMemos();
+
+    const reflectionBannerHtml = reflections.length
+      ? `
+        <section class="plain-card memory-banner-card">
+          <div class="memory-banner-text">
+            <div class="memory-banner-title">🕰️ 7일 넘게 잠든 생각 ${reflections.length}개</div>
+            <div class="memory-banner-sub">오래전에 남긴 단상·성찰·일기를 가끔 꺼내 볼 수 있어요.</div>
+          </div>
+          <button type="button" class="btn-secondary" style="white-space:nowrap;" data-action="open-memory-popup">꺼내보기</button>
+        </section>
+      `
+      : '';
+
+    if (pendingMemos.length === 0) {
       return `
+        ${reflectionBannerHtml}
         <section class="plain-card empty-card">
-          <div class="empty-title">놓친 기록이 없어요</div>
-          <div class="empty-sub">7일 이상 다시 열어보지 않은 기록이나 미완료 할 일이 여기에 조용히 모여요.</div>
+          <div class="empty-title">남은 할 일이 없어요</div>
+          <div class="empty-sub">미완료 할 일이 생기면 여기에 모이고, 7일 넘게 다시 열어보지 않은 단상이나 일기는 가끔 팝업으로 꺼내 드려요.</div>
         </section>
       `;
     }
 
     return `
-      <div class="status-banner">일주일 이상 확인하지 않은 기록 ${dormant.length}개를 모았어요. 확인하거나 해당 날짜 종이로 돌아가 해결해 보세요.</div>
-      ${dormant
-        .map(
-          (memo) => `
+      ${reflectionBannerHtml}
+      <div class="status-banner">아직 완료하지 않은 할 일 ${pendingCount}개를 모았어요. 여기서 바로 체크해 해결해 보세요.</div>
+      ${pendingMemos
+        .map((memo) => {
+          const pendingItems = memo.checklistItems.filter((item) => !item.isCompleted);
+          return `
           <section class="paper-surface sheet-card">
             <div class="librarian-memo-top">
               <span class="tag-badge">${escapeHtml(memo.internalCategory)}</span>
               <span class="sys-label">${escapeHtml(formatKoreanDate(memo.createdAt, true))}</span>
             </div>
-            ${memo.checklistItems.length > 0 ? '' : `<div class="writing-text">${escapeHtml(memo.content)}</div>`}
-            ${
-              memo.checklistItems.length
-                ? `
-                <div class="sheet-checklist-box">
-                  ${memo.checklistItems
-                    .map(
-                      (item) => `
-                    <button type="button" class="check-row ${item.isCompleted ? 'done' : ''}" data-action="toggle-check" data-memo-id="${escapeHtml(memo.id)}" data-item-id="${escapeHtml(item.id)}">
-                      <span class="check-circle">${item.isCompleted ? '✓' : ''}</span>
-                      <span class="check-text">${escapeHtml(item.title)}</span>
-                    </button>
-                  `
-                    )
-                    .join('')}
-                </div>
+            <div class="sheet-checklist-box">
+              ${pendingItems
+                .map(
+                  (item) => `
+                <button type="button" class="check-row" data-action="toggle-check" data-memo-id="${escapeHtml(memo.id)}" data-item-id="${escapeHtml(item.id)}">
+                  <span class="check-circle"></span>
+                  <span class="check-text">${escapeHtml(item.title)}</span>
+                </button>
               `
-                : ''
-            }
+                )
+                .join('')}
+            </div>
             <div style="display:flex; justify-content:flex-end; gap:8px;">
-              <button type="button" class="btn-secondary" data-action="mark-reviewed" data-memo-id="${escapeHtml(memo.id)}">확인 완료</button>
               <button type="button" class="btn-primary" style="padding:6px 13px; font-size:12px;" data-action="jump-memo" data-memo-id="${escapeHtml(memo.id)}">이 종이로 이동</button>
             </div>
           </section>
-        `
-        )
+        `;
+        })
         .join('')}
     `;
   }
@@ -2829,8 +2946,12 @@
     };
     titleEl.textContent = titleMap[state.activeTab] || '오늘 한 장';
 
-    if (state.activeTab === 'today') {
-      topActionsEl.innerHTML = `<button type="button" class="pill-action-btn" data-action="focus-composer">+ 빠른 쓰기</button>`;
+    const pendingTodoCount = getPendingTodoCount();
+    if (state.activeTab === 'today' || state.activeTab === 'all' || state.activeTab === 'librarian') {
+      topActionsEl.innerHTML =
+        pendingTodoCount > 0
+          ? `<button type="button" class="pill-action-btn has-pending" data-action="open-pending-todos"><span class="pill-dot"></span>남은 할 일 ${pendingTodoCount}</button>`
+          : `<button type="button" class="pill-action-btn" data-action="open-pending-todos">남은 할 일 0</button>`;
     } else {
       topActionsEl.innerHTML = '';
     }
@@ -2839,10 +2960,9 @@
       btn.classList.toggle('active', btn.dataset.tab === state.activeTab);
     });
 
-    const dormantCount = getDormantMemos().length;
     const badgeEl = document.getElementById('dormant-badge');
-    if (dormantCount > 0) {
-      badgeEl.textContent = dormantCount > 99 ? '99+' : String(dormantCount);
+    if (pendingTodoCount > 0) {
+      badgeEl.textContent = pendingTodoCount > 99 ? '99+' : String(pendingTodoCount);
       badgeEl.classList.remove('hidden');
     } else {
       badgeEl.classList.add('hidden');
@@ -3196,6 +3316,37 @@
           searchInp?.focus();
           break;
         }
+        case 'open-pending-todos': {
+          state.activeTab = 'dormant';
+          state.editingMemoID = null;
+          render();
+          document.getElementById('main-content')?.scrollTo({ top: 0, behavior: 'smooth' });
+          break;
+        }
+        case 'open-memory-popup': {
+          openMemoryPopup();
+          break;
+        }
+        case 'rotate-memory-popup': {
+          openMemoryPopup(state.memoryPopupMemoId);
+          break;
+        }
+        case 'close-memory-popup': {
+          closeMemoryPopup();
+          break;
+        }
+        case 'close-memory-popup-backdrop': {
+          if (e.target === target) {
+            closeMemoryPopup();
+          }
+          break;
+        }
+        case 'jump-from-memory-popup': {
+          const memo = state.memos.find((m) => m.id === memoId);
+          closeMemoryPopup();
+          if (memo) openMemoInPaperSheet(memo);
+          break;
+        }
         case 'cancel-edit': {
           state.editingMemoID = null;
           state.editingText = '';
@@ -3462,6 +3613,9 @@
     }
 
     render();
+    if (params.get('compose') !== '1') {
+      setTimeout(maybeAutoOpenMemoryPopup, 360);
+    }
 
     if ('serviceWorker' in navigator) {
       const hadController = Boolean(navigator.serviceWorker.controller);
