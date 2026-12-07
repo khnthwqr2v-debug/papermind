@@ -2925,6 +2925,9 @@
           • <strong>홈 화면 앱으로 쓰기</strong>: Safari 하단 공유 버튼 → <em>홈 화면에 추가</em><br/>
           • <strong>잠금 화면 바로 쓰기</strong>: 단축어 앱에서 <em>URL 열기</em>에 현재 주소 뒤에 <code>?compose=1</code>을 붙여 잠금 화면 위젯으로 두면 바로 입력 칸이 열립니다.
         </div>
+        
+<div class="sys-label" style="opacity:0.65; text-align:right;">오늘 한 장 · v27</div>
+
       </section>
     `;
   }
