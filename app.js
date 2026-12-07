@@ -727,7 +727,8 @@
       categorySource: m.categorySource || 'local',
       checklistItems: checklists,
       migratedV2: true,
-      isGuide: Boolean(m.isGuide)
+      isGuide: Boolean(m.isGuide),
+      isSample: Boolean(m.isSample)
     };
   }
 
@@ -1182,6 +1183,7 @@
     memo.aiCategory = category;
     memo.categorySource = 'local';
     memo.isGuide = false;
+    memo.isSample = false;
 
     state.editingMemoID = null;
     state.editingText = '';
@@ -1198,7 +1200,6 @@
     state.lastDeleted = {
       memo: JSON.parse(JSON.stringify(removed)),
       index: idx
-      
     };
     state.memos.splice(idx, 1);
     if (state.editingMemoID === memoId) {
@@ -1475,7 +1476,7 @@
     const guideDrafts = [
       {
         content:
-          '오늘 한 장에 오신 걸 환영해요! 두서없이 적어 내려가도 괜찮아요. 할 일과 주제별 정리는 오늘 한 장이 해드릴게요.\n위 동그라미를 눌러 체크박스를 직접 체험해 보고, 아래 세팅을 따라 나만의 종이 메모장을 맞춰 보세요.',
+          '오늘 한 장에 오신 걸 환영해요!\n두서없이 적어 내려가도 괜찮아요.\n할 일과 주제별 정리는 오늘 한 장이 해드릴게요.\n위 동그라미를 눌러 체크박스를 직접 체험해 보고, 아래 세팅을 따라 나만의 종이 메모장을 맞춰 보세요.',
         createdAt: todayMinutesAgo(2),
         lastViewedAt: todayMinutesAgo(2),
         isGuide: true,
@@ -1527,6 +1528,14 @@
   }
 
   function loadSampleMemos() {
+    const nonSampleMemos = state.memos.filter((m) => !m.isSample);
+    if (nonSampleMemos.length > 0) {
+      const ok = confirm(
+        '기존에 작성한 기록은 그대로 유지하고 예시 기록 6개를 함께 추가할까요?\n(예시 기록은 나중에 한 번에 비울 수 있어요.)'
+      );
+      if (!ok) return;
+    }
+
     const now = new Date();
     const hoursAgo = (h) => new Date(now.getTime() - h * 3600 * 1000).toISOString();
     const daysAgo = (d) => new Date(now.getTime() - d * 24 * 3600 * 1000).toISOString();
@@ -1535,39 +1544,63 @@
       {
         content: '오전 산책길에 생각난 앱 디자인 컨셉. 종이 질감이 살아있으면 매일 열고 싶어질 것 같다.',
         createdAt: hoursAgo(4),
-        lastViewedAt: hoursAgo(4)
+        lastViewedAt: hoursAgo(4),
+        isSample: true
       },
       {
         content: '집 들어가면서 두부 사기. 내일 아침 영양제 챙겨 먹기. 세탁소 들르기.',
         createdAt: hoursAgo(2),
-        lastViewedAt: hoursAgo(2)
+        lastViewedAt: hoursAgo(2),
+        isSample: true
       },
       {
         content: '아이디어: 잠금 화면에서 바로 한 줄 메모를 남길 수 있는 단축어 연결하기.',
         createdAt: daysAgo(8),
-        lastViewedAt: daysAgo(8)
+        lastViewedAt: daysAgo(8),
+        isSample: true
       },
       {
         content: '요즘 너무 급하게만 달린 것 같아 아쉬웠다. 매일 10분이라도 천천히 하루를 돌아보는 성찰의 시간을 갖고 싶다.',
         createdAt: daysAgo(11),
-        lastViewedAt: daysAgo(11)
+        lastViewedAt: daysAgo(11),
+        isSample: true
       },
       {
         content: '외출 전 점검 체크리스트: 지갑 챙기기, 차 키 확인하기, 보조배터리 넣기',
         createdAt: daysAgo(5),
-        lastViewedAt: daysAgo(5)
+        lastViewedAt: daysAgo(5),
+        isSample: true
       },
       {
         content: '엄마 생신 선물 미리 알아보기',
         createdAt: daysAgo(9),
-        lastViewedAt: daysAgo(9)
+        lastViewedAt: daysAgo(9),
+        isSample: true
       }
     ];
 
-    state.memos = samples.map((s) => normalizeMemo(s));
+    state.memos = [...nonSampleMemos, ...samples.map((s) => normalizeMemo(s))];
+    state.activeTab = 'today';
     saveMemos();
     render();
-    showToast('예시 기록 6개를 불러왔어요.');
+    showToast(
+      nonSampleMemos.length > 0
+        ? '기존 기록을 유지한 채 예시 기록 6개를 추가했어요.'
+        : '예시 기록 6개를 불러왔어요.'
+    );
+  }
+
+  function clearSampleMemos() {
+    const before = state.memos.length;
+    state.memos = state.memos.filter((m) => !m.isSample);
+    if (state.memos.length === before) return;
+    if (state.editingMemoID && !state.memos.some((m) => m.id === state.editingMemoID)) {
+      state.editingMemoID = null;
+      state.editingText = '';
+    }
+    saveMemos();
+    render();
+    showToast('예시 기록만 깔끔하게 비웠어요.');
   }
 
   function exportBackupJson() {
@@ -1760,7 +1793,7 @@
               <button type="button" class="entry-swipe-delete-btn" data-action="swipe-delete-memo" data-memo-id="${escapeHtml(entry.id)}">지우기</button>
             </div>
             <article class="entry-item entry-tappable entry-swipe-fg" data-action="start-edit" data-memo-id="${escapeHtml(entry.id)}">
-              <div class="entry-time-subtle">${escapeHtml(formatKoreanTime(entry.createdAt))}${entry.isGuide ? ' · 시작 가이드' : ''}</div>
+              <div class="entry-time-subtle">${escapeHtml(formatKoreanTime(entry.createdAt))}${entry.isGuide ? ' · 시작 가이드' : entry.isSample ? ' · 예시' : ''}</div>
               <div class="writing-text">${escapeHtml(entry.content)}${inlineCheckBtn}</div>
             </article>
           </div>
@@ -1769,6 +1802,7 @@
       .join('');
 
     const hasGuideMemos = sorted.some((m) => m.isGuide);
+    const hasSampleMemos = sorted.some((m) => m.isSample);
 
     return `
       <section class="paper-surface sheet-card">
@@ -1776,6 +1810,7 @@
           <h2 class="sheet-title">${escapeHtml(title)}</h2>
           <div class="sheet-header-meta">
             ${hasGuideMemos ? '<button type="button" class="sheet-mini-toggle" data-action="clear-guide-memos">가이드 비우기</button>' : ''}
+            ${hasSampleMemos ? '<button type="button" class="sheet-mini-toggle" data-action="clear-sample-memos">예시 비우기</button>' : ''}
             <span class="sheet-count">${sorted.length}개의 기록</span>
           </div>
         </div>
@@ -2915,6 +2950,7 @@
           <button type="button" class="btn-secondary" data-action="import-backup">백업 불러오기</button>
           <button type="button" class="btn-secondary" data-action="show-guide">시작 가이드 보기</button>
           <button type="button" class="btn-secondary" data-action="load-sample">예시 기록 채우기</button>
+          ${state.memos.some((m) => m.isSample) ? '<button type="button" class="btn-secondary" data-action="clear-sample-memos">예시 기록만 비우기</button>' : ''}
           <button type="button" class="btn-secondary" style="color:var(--accent);" data-action="clear-all">전체 기록 비우기</button>
         </div>
       </section>
@@ -2923,11 +2959,9 @@
         <h2 class="sys-title" style="margin:0;">아이폰 홈 화면 &amp; 단축어 팁</h2>
         <div class="sys-label" style="line-height:1.6;">
           • <strong>홈 화면 앱으로 쓰기</strong>: Safari 하단 공유 버튼 → <em>홈 화면에 추가</em><br/>
-          • <strong>잠금 화면 바로 쓰기</strong>: 단축어 앱에서 <em>URL 열기</em>에 현재 주소 뒤에 <code>?compose=1</code>을 붙여 잠금 화면 위젯으로 두면 바로 입력 칸이 열립니다.
+          • <strong>잠금 화면 바로 쓰기 (추후 제공 예정)</strong>: 단축어 앱의 <em>URL 열기</em>는 일반 Safari로 열려 홈 화면 앱의 기록과 연동되지 않습니다. 홈 화면 앱과 연동되는 빠른 쓰기 기능은 추후 업데이트로 제공될 예정입니다.
         </div>
-        
-<div class="sys-label" style="opacity:0.65; text-align:right;">오늘 한 장 · v27</div>
-
+        <div class="sys-label" style="opacity:0.65; text-align:right;">오늘 한 장 · v28</div>
       </section>
     `;
   }
@@ -3481,6 +3515,10 @@
         }
         case 'load-sample': {
           loadSampleMemos();
+          break;
+        }
+        case 'clear-sample-memos': {
+          clearSampleMemos();
           break;
         }
         case 'clear-all': {
