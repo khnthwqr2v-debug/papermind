@@ -2901,7 +2901,7 @@
             <span id="lbl-sys-size" class="sys-label">${state.settings.systemFontSize}pt</span>
           </div>
           <select id="sel-sys-font" class="settings-select">${fontOptsHtml(state.settings.systemFontId)}</select>
-          <input id="rng-sys-size" class="range-slider" type="range" min="11" max="19" step="1" value="${state.settings.systemFontSize}" />
+                    <input id="rng-sys-size" class="range-slider" type="range" min="11" max="20" step="1" value="${state.settings.systemFontSize}" />
         </div>
 
         <div class="entry-divider"></div>
@@ -2961,7 +2961,7 @@
           • <strong>홈 화면 앱으로 쓰기</strong>: Safari 하단 공유 버튼 → <em>홈 화면에 추가</em><br/>
           • <strong>잠금 화면 바로 쓰기 (추후 제공 예정)</strong>: 단축어 앱의 <em>URL 열기</em>는 일반 Safari로 열려 홈 화면 앱의 기록과 연동되지 않습니다. 홈 화면 앱과 연동되는 빠른 쓰기 기능은 추후 업데이트로 제공될 예정입니다.
         </div>
-                <div class="sys-label" style="opacity:0.65; text-align:right;">오늘 한 장 · v29</div>
+                        <div class="sys-label" style="opacity:0.65; text-align:right;">오늘 한 장 · v30</div>
       </section>
     `;
   }
