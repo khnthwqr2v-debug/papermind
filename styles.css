@@ -81,9 +81,7 @@ body.is-composing .composer-dock {
 .top-bar {
   flex-shrink: 0;
   z-index: 30;
-  background-color: rgba(249, 246, 240, 0.94);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
+  background-color: var(--bg);
   border-bottom: 1px solid var(--border);
   padding-top: var(--safe-top);
 }
@@ -100,7 +98,9 @@ body.is-composing .composer-dock {
 .brand-lockup {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 auto;
 }
 
 .brand-icon {
@@ -109,20 +109,25 @@ body.is-composing .composer-dock {
   border-radius: 7px;
   border: 1px solid var(--border);
   object-fit: cover;
+  flex-shrink: 0;
 }
 
 .nav-title {
   margin: 0;
-  font-size: calc(var(--sys-size) + 2px);
+  font-size: clamp(16px, 4.5vw, calc(var(--sys-size) + 1.5px));
   font-weight: 700;
   letter-spacing: -0.02em;
   color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .top-actions {
   display: flex;
   align-items: center;
   gap: 8px;
+  flex-shrink: 0;
 }
 
 .pill-action-btn {
@@ -133,11 +138,12 @@ body.is-composing .composer-dock {
   background: var(--card-bg);
   color: var(--ink-sub);
   border-radius: 999px;
-  padding: 5px 11px;
-  font-size: calc(var(--sys-size) - 2px);
+  padding: 5px 10px;
+  font-size: clamp(11.5px, 3.2vw, 13.5px);
   font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .pill-action-btn.has-pending {
