@@ -197,7 +197,9 @@
       '연락', '전화', '준비', '제출', '반납', '검토', '체크', '구매', '구입',
       '청소', '운동', '산책',
       '해야함', '해야 함', '해야됨', '해야 됨', '해야해', '해야 해', '해야돼', '해야 돼',
-      '해야지', '할 것', '할것', '할 일', '할일', '잊지 말기', '잊지말기', '까먹지 말기'
+      '야함', '야 함', '야됨', '야 됨', '야해', '야 해', '야돼', '야 돼', '야지',
+      '할 것', '할것', '할 일', '할일', '살 것', '살것', '잊지 말기', '잊지말기', '까먹지 말기',
+      '업데이트', '수정', '발송', '수령', '픽업', '방문'
     ],
     explicitPrefixes: ['todo:', '할일:', '할 일:', '- [ ]', '[ ]', '☐', '□'],
     nonTodoPrefixes: ['아이디어:', '작은 아이디어:', '성찰:', '일기:', '감상:', '생각:', '느낌:', '영감:', '메모:'],
@@ -705,7 +707,7 @@
     // 이전 v1 규칙으로 잘못 잡힌 미완료 항목("~만들기 전 베타 테스트로" 등) 자동 정리
     if (!m.migratedV2) {
       checklists = checklists.filter((c) => {
-        if (c.isCompleted || c.source === 'gemini') return true;
+        if (c.isCompleted || c.source === 'gemini' || c.source === 'manual') return true;
         if (ignoredSet.has(c.title)) return false;
         return ActionParser.isActionClause(c.title);
       });
@@ -1083,13 +1085,18 @@
       }
       if (Array.isArray(analysis.todos)) {
         const prevDone = new Map(target.checklistItems.map((c) => [c.title, c.isCompleted]));
-        const filtered = analysis.todos.filter((t) => !ignoredSet.has(t));
-        target.checklistItems = filtered.map((t) => ({
-          id: generateId(),
-          title: t,
-          isCompleted: prevDone.get(t) || false,
-          source: 'gemini'
-        }));
+        const manualItems = target.checklistItems.filter((c) => c.source === 'manual');
+        const manualTitles = new Set(manualItems.map((c) => c.title));
+        const filtered = analysis.todos.filter((t) => !ignoredSet.has(t) && !manualTitles.has(t));
+        target.checklistItems = [
+          ...manualItems,
+          ...filtered.map((t) => ({
+            id: generateId(),
+            title: t,
+            isCompleted: prevDone.get(t) || false,
+            source: 'gemini'
+          }))
+        ];
         changed = true;
       }
       if (analysis.category) {
@@ -1105,6 +1112,7 @@
       }
     });
   }
+
   function addMemo(rawText, customDate = null) {
     const cleaned = KoreanSpellHelper.quickFix(rawText);
     if (!cleaned) return;
@@ -1144,7 +1152,6 @@
 
     enrichMemoWithGemini(memoId, cleaned, 'Gemini AI가 문맥과 할 일을 정확히 정리했어요.');
   }
-
   function updateMemo(memoId, newText) {
     const cleaned = KoreanSpellHelper.quickFix(newText);
     if (!cleaned) return;
@@ -1154,10 +1161,15 @@
 
     const ignoredSet = new Set(state.ignoredTodoPhrases);
     const prevMap = new Map(memo.checklistItems.map((i) => [i.title, i.isCompleted]));
-    const nextItems = ActionParser.extractChecklists(cleaned, ignoredSet).map((item) => ({
-      ...item,
-      isCompleted: prevMap.get(item.title) || false
-    }));
+    const manualItems = memo.checklistItems.filter((i) => i.source === 'manual');
+    const manualTitles = new Set(manualItems.map((i) => i.title));
+    const autoItems = ActionParser.extractChecklists(cleaned, ignoredSet)
+      .filter((item) => !manualTitles.has(item.title))
+      .map((item) => ({
+        ...item,
+        isCompleted: prevMap.get(item.title) || false
+      }));
+    const nextItems = [...manualItems, ...autoItems];
 
     const category = MemoClassifier.classify(cleaned, nextItems);
     memo.content = cleaned;
@@ -1225,7 +1237,7 @@
     const item = memo.checklistItems.find((i) => i.id === itemId);
     if (!item) return;
 
-    if (item.title && !state.ignoredTodoPhrases.includes(item.title)) {
+    if (item.source !== 'manual' && item.title && !state.ignoredTodoPhrases.includes(item.title)) {
       state.ignoredTodoPhrases.push(item.title);
       if (state.ignoredTodoPhrases.length > 60) {
         state.ignoredTodoPhrases = state.ignoredTodoPhrases.slice(-60);
@@ -1239,7 +1251,87 @@
     memo.aiCategory = recat;
     saveMemos();
     render();
-    showToast('할 일에서 빼고 다음부터 참고할게요.');
+    showToast(item.source === 'manual' ? '수동 체크박스를 지웠어요.' : '할 일에서 빼고 다음부터 참고할게요.');
+  }
+
+  function removeIgnoredTodoPhrase(phrase) {
+    const idx = state.ignoredTodoPhrases.indexOf(phrase);
+    if (idx !== -1) {
+      state.ignoredTodoPhrases.splice(idx, 1);
+      safeSet(STORAGE_KEYS.ignoredTodos, JSON.stringify(state.ignoredTodoPhrases));
+    }
+  }
+
+  function addManualChecklistItem(memoId, rawTitle) {
+    const title = ActionParser.cleanLeadingMarker(String(rawTitle || '')).trim();
+    if (!title) return;
+    const memo = state.memos.find((m) => m.id === memoId);
+    if (!memo) return;
+    if (memo.checklistItems.some((c) => c.title === title)) {
+      showToast('이미 체크박스에 등록된 항목이에요.');
+      return;
+    }
+    removeIgnoredTodoPhrase(title);
+    memo.checklistItems.push({
+      id: generateId(),
+      title,
+      isCompleted: false,
+      source: 'manual'
+    });
+    const recat = MemoClassifier.classify(memo.content, memo.checklistItems);
+    memo.internalCategory = recat;
+    memo.aiCategory = recat;
+    memo.categorySource = 'local';
+    saveMemos();
+    render();
+    showToast('체크박스에 직접 추가했어요.');
+  }
+
+  function convertMemoToChecklist(memoId) {
+    const memo = state.memos.find((m) => m.id === memoId);
+    if (!memo) return;
+    const sourceText = String(state.editingMemoID === memoId ? state.editingText : memo.content || '').trim();
+    const lines = sourceText
+      .split(/\r?\n/)
+      .map((l) => ActionParser.cleanLeadingMarker(l).trim())
+      .filter(Boolean);
+    if (lines.length === 0) return;
+
+    let added = 0;
+    for (const line of lines) {
+      if (memo.checklistItems.some((c) => c.title === line)) continue;
+      removeIgnoredTodoPhrase(line);
+      memo.checklistItems.push({
+        id: generateId(),
+        title: line,
+        isCompleted: false,
+        source: 'manual'
+      });
+      added++;
+    }
+    if (added === 0) {
+      showToast('이미 체크박스에 등록되어 있어요.');
+      return;
+    }
+    const recat = MemoClassifier.classify(memo.content, memo.checklistItems);
+    memo.internalCategory = recat;
+    memo.aiCategory = recat;
+    memo.categorySource = 'local';
+    saveMemos();
+    render();
+    showToast(added > 1 ? `${added}개 항목을 체크박스로 등록했어요.` : '이 기록을 체크박스로 등록했어요.');
+  }
+
+  function removeEditChecklistItem(memoId, itemId) {
+    const memo = state.memos.find((m) => m.id === memoId);
+    if (!memo) return;
+    memo.checklistItems = memo.checklistItems.filter((i) => i.id !== itemId);
+    const recat = MemoClassifier.classify(memo.content, memo.checklistItems);
+    memo.internalCategory = recat;
+    memo.aiCategory = recat;
+    memo.categorySource = 'local';
+    saveMemos();
+    render();
   }
 
   function markMemoReviewed(memoId) {
@@ -1618,10 +1710,42 @@
       .map((entry, idx) => {
         const divider = idx > 0 ? '<div class="entry-divider"></div>' : '';
         if (state.editingMemoID === entry.id) {
+          const chipsHtml = entry.checklistItems.length
+            ? `
+              <div class="entry-check-chips">
+                ${entry.checklistItems
+                  .map(
+                    (item) => `
+                  <span class="entry-check-chip ${item.isCompleted ? 'done' : ''}">
+                    <span>${item.isCompleted ? '✓' : '☐'} ${escapeHtml(item.title)}</span>
+                    <button type="button" class="entry-check-chip-del" aria-label="체크박스 제거" data-action="remove-edit-check" data-memo-id="${escapeHtml(entry.id)}" data-item-id="${escapeHtml(item.id)}">×</button>
+                  </span>
+                `
+                  )
+                  .join('')}
+              </div>
+            `
+            : '';
+
           return `
             ${divider}
             <div class="entry-edit-box">
               <textarea id="inline-edit-input" class="entry-edit-textarea">${escapeHtml(state.editingText)}</textarea>
+              <div class="entry-checklist-editor">
+                <div class="entry-check-editor-top">
+                  <span class="entry-check-label">챙길 일 (체크박스)</span>
+                  ${
+                    entry.checklistItems.length === 0
+                      ? `<button type="button" class="entry-check-convert-btn" data-action="convert-memo-to-check" data-memo-id="${escapeHtml(entry.id)}">☐ 이 내용 체크박스로 등록</button>`
+                      : ''
+                  }
+                </div>
+                ${chipsHtml}
+                <div class="entry-check-add-row">
+                  <input id="manual-check-input" type="text" class="entry-check-input" placeholder="자동 인식 안 된 할 일 직접 추가..." autocomplete="off" />
+                  <button type="button" class="btn-secondary entry-check-add-btn" data-action="add-manual-check" data-memo-id="${escapeHtml(entry.id)}">추가</button>
+                </div>
+              </div>
               <div class="entry-edit-buttons" style="justify-content:space-between;">
                 <button type="button" class="icon-btn danger" data-action="delete-memo" data-memo-id="${escapeHtml(entry.id)}">지우기</button>
                 <div style="display:flex; gap:8px;">
@@ -2202,7 +2326,6 @@
       dpr = Math.min(2, window.devicePixelRatio || 1);
       canvas.width = Math.round(width * dpr);
       canvas.height = Math.round(height * dpr);
-
       const deg = new Map();
       for (const e of activeLinks) {
         deg.set(e.sourceId, (deg.get(e.sourceId) || 0) + 1);
@@ -2333,6 +2456,7 @@
           if (!isSettled) wake();
         }
       };
+
       const onWheel = (e) => {
         e.preventDefault();
         const pt = getLocalPoint(e);
@@ -2841,7 +2965,15 @@
         editInput.addEventListener('input', (e) => {
           state.editingText = e.target.value;
         });
-        setTimeout(() => editInput.focus(), 40);
+      }
+      const manualCheckInput = document.getElementById('manual-check-input');
+      if (manualCheckInput) {
+        manualCheckInput.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            addManualChecklistItem(state.editingMemoID, manualCheckInput.value);
+          }
+        });
       }
     }
 
@@ -3085,6 +3217,23 @@
         }
         case 'save-edit': {
           updateMemo(memoId, state.editingText);
+          break;
+        }
+        case 'convert-memo-to-check': {
+          convertMemoToChecklist(memoId);
+          break;
+        }
+        case 'add-manual-check': {
+          const manualInp = document.getElementById('manual-check-input');
+          if (manualInp && manualInp.value.trim()) {
+            addManualChecklistItem(memoId, manualInp.value);
+          } else {
+            manualInp?.focus();
+          }
+          break;
+        }
+        case 'remove-edit-check': {
+          removeEditChecklistItem(memoId, target.dataset.itemId);
           break;
         }
         case 'delete-memo': {
