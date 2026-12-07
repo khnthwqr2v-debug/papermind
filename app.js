@@ -1152,6 +1152,7 @@
 
     enrichMemoWithGemini(memoId, cleaned, 'Gemini AI가 문맥과 할 일을 정확히 정리했어요.');
   }
+
   function updateMemo(memoId, newText) {
     const cleaned = KoreanSpellHelper.quickFix(newText);
     if (!cleaned) return;
@@ -1731,23 +1732,12 @@
             ${divider}
             <div class="entry-edit-box">
               <textarea id="inline-edit-input" class="entry-edit-textarea">${escapeHtml(state.editingText)}</textarea>
-              <div class="entry-checklist-editor">
-                <div class="entry-check-editor-top">
-                  <span class="entry-check-label">챙길 일 (체크박스)</span>
-                  ${
-                    entry.checklistItems.length === 0
-                      ? `<button type="button" class="entry-check-convert-btn" data-action="convert-memo-to-check" data-memo-id="${escapeHtml(entry.id)}">☐ 이 내용 체크박스로 등록</button>`
-                      : ''
-                  }
+              ${chipsHtml}
+              <div class="entry-edit-buttons" style="justify-content:space-between; align-items:center;">
+                <div style="display:flex; align-items:center; gap:4px;">
+                  <button type="button" class="icon-btn danger" data-action="delete-memo" data-memo-id="${escapeHtml(entry.id)}">지우기</button>
+                  <button type="button" class="icon-btn" data-action="prompt-manual-check" data-memo-id="${escapeHtml(entry.id)}">+ 체크박스</button>
                 </div>
-                ${chipsHtml}
-                <div class="entry-check-add-row">
-                  <input id="manual-check-input" type="text" class="entry-check-input" placeholder="자동 인식 안 된 할 일 직접 추가..." autocomplete="off" />
-                  <button type="button" class="btn-secondary entry-check-add-btn" data-action="add-manual-check" data-memo-id="${escapeHtml(entry.id)}">추가</button>
-                </div>
-              </div>
-              <div class="entry-edit-buttons" style="justify-content:space-between;">
-                <button type="button" class="icon-btn danger" data-action="delete-memo" data-memo-id="${escapeHtml(entry.id)}">지우기</button>
                 <div style="display:flex; gap:8px;">
                   <button type="button" class="btn-secondary" data-action="cancel-edit">취소</button>
                   <button type="button" class="btn-primary" data-action="save-edit" data-memo-id="${escapeHtml(entry.id)}">저장</button>
@@ -1756,6 +1746,10 @@
             </div>
           `;
         }
+        const inlineCheckBtn =
+          entry.checklistItems.length === 0
+            ? `<button type="button" class="inline-add-check-btn" data-action="convert-memo-to-check" data-memo-id="${escapeHtml(entry.id)}">☐ 체크박스 추가</button>`
+            : '';
         return `
           ${divider}
           <div class="entry-swipe-wrap" data-memo-id="${escapeHtml(entry.id)}">
@@ -1764,7 +1758,7 @@
             </div>
             <article class="entry-item entry-tappable entry-swipe-fg" data-action="start-edit" data-memo-id="${escapeHtml(entry.id)}">
               <div class="entry-time-subtle">${escapeHtml(formatKoreanTime(entry.createdAt))}${entry.isGuide ? ' · 시작 가이드' : ''}</div>
-              <div class="writing-text">${escapeHtml(entry.content)}</div>
+              <div class="writing-text">${escapeHtml(entry.content)}${inlineCheckBtn}</div>
             </article>
           </div>
         `;
@@ -2326,6 +2320,7 @@
       dpr = Math.min(2, window.devicePixelRatio || 1);
       canvas.width = Math.round(width * dpr);
       canvas.height = Math.round(height * dpr);
+
       const deg = new Map();
       for (const e of activeLinks) {
         deg.set(e.sourceId, (deg.get(e.sourceId) || 0) + 1);
@@ -2965,15 +2960,7 @@
         editInput.addEventListener('input', (e) => {
           state.editingText = e.target.value;
         });
-      }
-      const manualCheckInput = document.getElementById('manual-check-input');
-      if (manualCheckInput) {
-        manualCheckInput.addEventListener('keydown', (e) => {
-          if (e.key === 'Enter') {
-            e.preventDefault();
-            addManualChecklistItem(state.editingMemoID, manualCheckInput.value);
-          }
-        });
+        setTimeout(() => editInput.focus(), 40);
       }
     }
 
@@ -3223,12 +3210,10 @@
           convertMemoToChecklist(memoId);
           break;
         }
-        case 'add-manual-check': {
-          const manualInp = document.getElementById('manual-check-input');
-          if (manualInp && manualInp.value.trim()) {
-            addManualChecklistItem(memoId, manualInp.value);
-          } else {
-            manualInp?.focus();
+        case 'prompt-manual-check': {
+          const val = prompt('체크박스에 추가할 할 일을 입력하세요:');
+          if (val && val.trim()) {
+            addManualChecklistItem(memoId, val);
           }
           break;
         }
