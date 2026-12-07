@@ -1476,7 +1476,7 @@
     const guideDrafts = [
       {
         content:
-          '오늘 한 장에 오신 걸 환영해요!\n두서없이 적어 내려가도 괜찮아요.\n할 일과 주제별 정리는 오늘 한 장이 해드릴게요.\n위 동그라미를 눌러 체크박스를 직접 체험해 보고, 아래 세팅을 따라 나만의 종이 메모장을 맞춰 보세요.',
+                    '오늘 한 장에 오신 걸 환영해요!\n두서없이 적어 내려가도 괜찮아요.\n할 일과 주제별 정리는 오늘 한 장이 해드릴게요.\n\n위 동그라미를 눌러 체크박스를 직접 체험해 보고,\n아래 세팅을 따라 나만의 종이 메모장을 맞춰 보세요.',
         createdAt: todayMinutesAgo(2),
         lastViewedAt: todayMinutesAgo(2),
         isGuide: true,
@@ -1488,7 +1488,7 @@
       },
       {
         content:
-          "아이폰에서는 일반 Safari와 '홈 화면에 추가' 앱의 기록이 따로 저장돼요. 먼저 홈 화면에 추가해 둔 뒤 기록하면 안전해요.\n다 읽은 안내 메모는 왼쪽으로 슬라이드(←)하거나 눌러서 지울 수 있고, 아래 입력 칸에 오늘의 첫 생각을 바로 이어 적을 수 있어요.",
+                    "아이폰에서는 일반 Safari와 '홈 화면에 추가' 앱의\n기록이 따로 저장돼요.\n먼저 홈 화면에 추가해 둔 뒤 기록하면 안전해요.\n\n다 읽은 안내 메모는 왼쪽으로 밀거나(←)\n눌러서 바로 지울 수 있고,\n아래 입력 칸에 오늘의 첫 생각을 이어 적을 수 있어요.",
         createdAt: todayMinutesAgo(1),
         lastViewedAt: todayMinutesAgo(1),
         isGuide: true,
@@ -2848,7 +2848,7 @@
 
     return `
       ${reflectionBannerHtml}
-      <div class="status-banner">아직 완료하지 않은 할 일 ${pendingCount}개를 모았어요. 여기서 바로 체크해 해결해 보세요.</div>
+            <div class="status-banner">아직 완료하지 않은 할 일 ${pendingCount}개를 모았어요.<br/>여기서 바로 체크해 해결해 보세요.</div>
       ${pendingMemos
         .map((memo) => {
           const pendingItems = memo.checklistItems.filter((item) => !item.isCompleted);
@@ -2961,7 +2961,7 @@
           • <strong>홈 화면 앱으로 쓰기</strong>: Safari 하단 공유 버튼 → <em>홈 화면에 추가</em><br/>
           • <strong>잠금 화면 바로 쓰기 (추후 제공 예정)</strong>: 단축어 앱의 <em>URL 열기</em>는 일반 Safari로 열려 홈 화면 앱의 기록과 연동되지 않습니다. 홈 화면 앱과 연동되는 빠른 쓰기 기능은 추후 업데이트로 제공될 예정입니다.
         </div>
-        <div class="sys-label" style="opacity:0.65; text-align:right;">오늘 한 장 · v28</div>
+                <div class="sys-label" style="opacity:0.65; text-align:right;">오늘 한 장 · v29</div>
       </section>
     `;
   }
