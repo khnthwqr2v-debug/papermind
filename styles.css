@@ -652,43 +652,28 @@ body.is-composing .scroll-top-row {
   gap: 8px;
 }
 
-.entry-checklist-editor {
-  background-color: var(--bg);
-  border: 1px solid rgba(224, 215, 198, 0.85);
-  border-radius: 10px;
-  padding: 9px 10px;
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-}
-
-.entry-check-editor-top {
-  display: flex;
+.inline-add-check-btn {
+  display: inline-flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.entry-check-label {
-  font-size: calc(var(--sys-size) - 3px);
-  font-weight: 700;
-  color: var(--ink-sub);
-}
-
-.entry-check-convert-btn {
-  border: 1px solid rgba(217, 93, 57, 0.35);
-  background-color: var(--accent-soft);
-  color: var(--accent);
-  font-size: calc(var(--sys-size) - 3px);
-  font-weight: 700;
-  padding: 4px 9px;
-  border-radius: 999px;
+  border: none;
+  background: transparent;
+  color: rgba(115, 110, 102, 0.62);
+  font-family: var(--sys-font);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1px 5px;
+  margin-left: 6px;
+  border-radius: 6px;
   cursor: pointer;
+  white-space: nowrap;
+  vertical-align: baseline;
+  transition: color 0.15s ease, background-color 0.15s ease;
 }
 
-.entry-check-convert-btn:active {
-  transform: scale(0.96);
+.inline-add-check-btn:hover,
+.inline-add-check-btn:active {
+  color: var(--accent);
+  background-color: var(--accent-soft);
 }
 
 .entry-check-chips {
@@ -701,7 +686,7 @@ body.is-composing .scroll-top-row {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  background-color: var(--card-bg);
+  background-color: var(--bg);
   border: 1px solid var(--border);
   border-radius: 999px;
   padding: 3px 8px 3px 9px;
@@ -723,41 +708,6 @@ body.is-composing .scroll-top-row {
   line-height: 1;
   padding: 0 2px;
   cursor: pointer;
-}
-
-.entry-check-add-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.entry-check-input {
-  flex: 1;
-  min-width: 0;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background-color: var(--card-bg);
-  padding: 6px 9px;
-  font-family: var(--sys-font);
-  font-size: max(16px, calc(var(--sys-size) - 1.5px));
-  color: var(--ink);
-  outline: none;
-}
-
-.entry-check-input:focus {
-  border-color: var(--accent);
-}
-
-.entry-check-input::placeholder {
-  color: rgba(115, 110, 102, 0.72);
-  font-size: 13px;
-}
-
-.entry-check-add-btn {
-  padding: 6px 12px;
-  font-size: calc(var(--sys-size) - 2px);
-  white-space: nowrap;
-  flex-shrink: 0;
 }
 
 /* Empty State */
