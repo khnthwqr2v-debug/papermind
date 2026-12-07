@@ -86,6 +86,18 @@ body.is-composing .composer-dock {
   padding-top: var(--safe-top);
 }
 
+@media (max-width: 639px) {
+  .top-bar {
+    padding-top: calc(var(--safe-top) + 12px);
+  }
+}
+
+@media (display-mode: standalone) {
+  .top-bar {
+    padding-top: calc(var(--safe-top) + 14px);
+  }
+}
+
 .top-bar-inner {
   height: 52px;
   padding: 0 16px;
