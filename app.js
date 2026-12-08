@@ -75,7 +75,7 @@
   ];
 
   const DEFAULT_SETTINGS = {
-    themeId: 'classic-paper',
+    themeId: 'warm-flat',
     systemFontId: 'system-sans',
     systemFontSize: 14,
     writingFontId: 'system-sans',
@@ -756,7 +756,7 @@
     const root = document.documentElement;
     const sysFont = FONT_OPTIONS.find((f) => f.id === state.settings.systemFontId) || FONT_OPTIONS[0];
     const writeFont = FONT_OPTIONS.find((f) => f.id === state.settings.writingFontId) || FONT_OPTIONS[0];
-    const theme = THEME_OPTIONS.find((t) => t.id === state.settings.themeId) || THEME_OPTIONS[0];
+    const theme = THEME_OPTIONS.find((t) => t.id === state.settings.themeId) || THEME_OPTIONS[1];
 
     root.dataset.theme = theme.id;
     const metaTheme = document.querySelector('meta[name="theme-color"]');
@@ -2247,7 +2247,7 @@
         const isNear = !selectedId || neighborIds.has(n.id);
         const r = Math.max(5.5, n.radius * Math.min(1.25, Math.max(0.8, cam.scale)));
 
-        const activeTheme = THEME_OPTIONS.find((t) => t.id === state.settings.themeId) || THEME_OPTIONS[0];
+        const activeTheme = THEME_OPTIONS.find((t) => t.id === state.settings.themeId) || THEME_OPTIONS[1];
         if (isSel) {
           ctx.beginPath();
           ctx.arc(p.x, p.y, r + 6, 0, Math.PI * 2);
@@ -3060,7 +3060,7 @@
           • <strong>홈 화면 앱으로 쓰기</strong>: Safari 하단 공유 버튼 → <em>홈 화면에 추가</em><br/>
           • <strong>잠금 화면 바로 쓰기 (추후 제공 예정)</strong>: 단축어 앱의 <em>URL 열기</em>는 일반 Safari로 열려 홈 화면 앱의 기록과 연동되지 않습니다. 홈 화면 앱과 연동되는 빠른 쓰기 기능은 추후 업데이트로 제공될 예정입니다.
         </div>
-        <div class="sys-label" style="opacity:0.65; text-align:right;">오늘 한 장 · v35</div>
+        <div class="sys-label" style="opacity:0.65; text-align:right;">오늘 한 장 · v36</div>
       </section>
     `;
   }
