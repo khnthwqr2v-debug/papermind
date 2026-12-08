@@ -978,7 +978,6 @@
       return results;
     }
   };
-
   function refreshLocalOrganization() {
     if (state.memos.length === 0) {
       state.clusters = [];
@@ -1136,9 +1135,27 @@
     if (!cleaned) return;
 
     const now = customDate ? new Date(customDate) : new Date();
+    const todayKey = toDayKey(new Date());
+    const targetDayKey = toDayKey(now);
+    const isFutureSchedule = Boolean(customDate && targetDayKey > todayKey);
+
     const ignoredSet = new Set(state.ignoredTodoPhrases);
-    const checklists = ActionParser.extractChecklists(cleaned, ignoredSet);
-    const category = MemoClassifier.classify(cleaned, checklists);
+    let checklists = ActionParser.extractChecklists(cleaned, ignoredSet);
+    if (isFutureSchedule && checklists.length === 0) {
+      checklists = cleaned
+        .split(/\r?\n/)
+        .map((line) => ActionParser.cleanLeadingMarker(line).trim())
+        .filter(Boolean)
+        .map((title) => ({
+          id: generateId(),
+          title,
+          isCompleted: false,
+          source: 'manual'
+        }));
+    }
+    const category = isFutureSchedule && checklists.length > 0
+      ? '체크리스트'
+      : MemoClassifier.classify(cleaned, checklists);
     const memoId = generateId();
 
     const memo = {
@@ -1154,7 +1171,7 @@
     };
 
     state.memos.push(memo);
-    state.draftText = '';
+    if (!customDate) state.draftText = '';
     document.body.classList.remove('is-composing');
     document.documentElement.style.removeProperty('--app-height');
     if (document.activeElement && typeof document.activeElement.blur === 'function') {
@@ -1162,13 +1179,50 @@
     }
     saveMemos();
     render();
-    const mainEl = document.getElementById('main-content');
-    if (mainEl) {
-      mainEl.scrollTo({ top: mainEl.scrollHeight, behavior: 'smooth' });
-      setTimeout(updateScrollTopButton, 120);
+    if (state.activeTab === 'today') {
+      const mainEl = document.getElementById('main-content');
+      if (mainEl) {
+        mainEl.scrollTo({ top: mainEl.scrollHeight, behavior: 'smooth' });
+        setTimeout(updateScrollTopButton, 120);
+      }
+    } else if (isFutureSchedule) {
+      showToast(`${formatKoreanDate(now)} 일정으로 등록했어요.`);
     }
 
     enrichMemoWithGemini(memoId, cleaned, 'Gemini AI가 문맥과 할 일을 정확히 정리했어요.');
+  }
+
+  function addMemoForSelectedDay(rawText) {
+    const cleaned = KoreanSpellHelper.quickFix(rawText);
+    if (!cleaned) return;
+    const todayKey = toDayKey(new Date());
+    const dayKey = state.selectedDayKey || todayKey;
+    let targetDate = new Date();
+    if (dayKey !== todayKey) {
+      const parsed = parseDayKey(dayKey);
+      const now = new Date();
+      targetDate = new Date(
+        parsed.getFullYear(),
+        parsed.getMonth(),
+        parsed.getDate(),
+        now.getHours(),
+        now.getMinutes(),
+        now.getSeconds()
+      );
+    }
+    addMemo(cleaned, targetDate);
+  }
+
+  function getUpcomingSchedules() {
+    const todayKey = toDayKey(new Date());
+    return state.memos
+      .filter((m) => {
+        const key = toDayKey(m.createdAt);
+        if (key <= todayKey) return false;
+        if (m.checklistItems.length > 0 && m.checklistItems.every((c) => c.isCompleted)) return false;
+        return true;
+      })
+      .sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
   }
 
   function updateMemo(memoId, newText) {
@@ -1900,7 +1954,6 @@
       </div>
     `;
   }
-
   function renderAllRecordsBody() {
     const q = state.searchQuery.trim().toLowerCase();
     if (q) {
@@ -1940,8 +1993,17 @@
     const startWeekday = firstDay.getDay();
     const daysInMonth = new Date(year, month + 1, 0).getDate();
 
-    const recordDays = new Set(state.memos.map((m) => toDayKey(m.createdAt)));
+    const recordDays = new Set();
+    const priorityDays = new Set();
     const todayKey = toDayKey(new Date());
+    for (const m of state.memos) {
+      const k = toDayKey(m.createdAt);
+      recordDays.add(k);
+      const hasPending = m.checklistItems.some((c) => !c.isCompleted);
+      if (k > todayKey || hasPending) {
+        priorityDays.add(k);
+      }
+    }
 
     let cellsHtml = '';
     for (let i = 0; i < startWeekday; i++) {
@@ -1951,17 +2013,24 @@
       const key = `${year}-${String(month + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
       const isSel = key === state.selectedDayKey;
       const isT = key === todayKey;
+      const isPrio = priorityDays.has(key);
       const hasRec = recordDays.has(key);
+      const dotHtml = isPrio
+        ? '<span class="cal-dot is-priority"></span>'
+        : hasRec
+          ? '<span class="cal-dot is-subtle"></span>'
+          : '<span style="height:6px;"></span>';
       cellsHtml += `
         <button type="button" class="cal-day ${isSel ? 'selected' : ''} ${isT ? 'today' : ''}" data-action="select-day" data-day-key="${key}">
           <span>${d}</span>
-          ${hasRec ? '<span class="cal-dot"></span>' : '<span style="height:5px;"></span>'}
+          ${dotHtml}
         </button>
       `;
     }
 
     const selectedEntries = state.memos.filter((m) => toDayKey(m.createdAt) === state.selectedDayKey);
     const selectedDateObj = parseDayKey(state.selectedDayKey);
+    const isSelectedFuture = state.selectedDayKey > todayKey;
 
     const calendarHtml = `
       <section class="plain-card calendar-card">
@@ -1978,17 +2047,61 @@
       </section>
     `;
 
+    const upcoming = getUpcomingSchedules();
+    const upcomingHtml = upcoming.length
+      ? `
+        <section class="plain-card upcoming-strip">
+          <div class="upcoming-strip-head">
+            <span class="upcoming-strip-title">다가오는 일정</span>
+            <span class="sys-label">${upcoming.length}개</span>
+          </div>
+          <div class="upcoming-list">
+            ${upcoming
+              .slice(0, 6)
+              .map((m) => {
+                const mKey = toDayKey(m.createdAt);
+                const dLeft = Math.max(1, daysBetween(new Date(), parseDayKey(mKey)));
+                const title = m.content.replace(/\s+/g, ' ').trim();
+                const shortTitle = title.length > 26 ? `${title.slice(0, 26)}…` : title;
+                return `
+                  <button type="button" class="upcoming-row" data-action="select-day" data-day-key="${mKey}">
+                    <span class="dday-pill">D-${dLeft}</span>
+                    <span class="upcoming-title">${escapeHtml(shortTitle)}</span>
+                    <span class="upcoming-date">${escapeHtml(formatKoreanDate(parseDayKey(mKey)))}</span>
+                  </button>
+                `;
+              })
+              .join('')}
+          </div>
+        </section>
+      `
+      : '';
+
+    const dateComposerHtml = `
+      <div class="date-composer-box">
+        <input
+          id="date-memo-input"
+          type="text"
+          class="date-composer-input"
+          placeholder="${escapeHtml(formatKoreanDate(selectedDateObj))} ${isSelectedFuture ? '일정·할 일 적기 (예: 대의원 회의)...' : '기록 추가...'}"
+          autocomplete="off"
+        />
+        <button type="button" class="btn-primary date-composer-btn" data-action="add-date-memo">추가</button>
+      </div>
+    `;
+
     const sheetHtml = selectedEntries.length
-      ? renderDailyPaperSheet(selectedEntries, { date: selectedDateObj })
+      ? `${renderDailyPaperSheet(selectedEntries, { date: selectedDateObj })}${dateComposerHtml}`
       : `
         <section class="plain-card empty-card">
           <div class="empty-title">${escapeHtml(formatKoreanDate(selectedDateObj, true))}</div>
-          <div class="empty-sub">이 날에는 아직 작성된 종이가 없어요.</div>
+          <div class="empty-sub">${isSelectedFuture ? '예정된 일정이나 할 일을 미리 적어둘 수 있어요.' : '이 날에는 아직 작성된 종이가 없어요.'}</div>
         </section>
+        ${dateComposerHtml}
       `;
 
-    return calendarHtml + sheetHtml;
-                                           }
+    return calendarHtml + upcomingHtml + sheetHtml;
+  }
 
   function renderAllRecordsView() {
     const searchHtml = `
@@ -2733,15 +2846,17 @@
   }
 
   function getPendingTodoMemos() {
+    const todayKey = toDayKey(new Date());
     return state.memos
-      .filter((m) => Array.isArray(m.checklistItems) && m.checklistItems.some((c) => !c.isCompleted))
+      .filter((m) => toDayKey(m.createdAt) <= todayKey && Array.isArray(m.checklistItems) && m.checklistItems.some((c) => !c.isCompleted))
       .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
   }
 
   function getPendingTodoCount() {
+    const todayKey = toDayKey(new Date());
     let total = 0;
     for (const m of state.memos) {
-      if (!Array.isArray(m.checklistItems)) continue;
+      if (toDayKey(m.createdAt) > todayKey || !Array.isArray(m.checklistItems)) continue;
       for (const c of m.checklistItems) {
         if (!c.isCompleted) total++;
       }
@@ -2820,7 +2935,6 @@
     state.memoryPopupMemoId = null;
     renderMemoryModal();
   }
-
   function renderMemoryModal() {
     const slot = document.getElementById('memory-modal-slot');
     if (!slot) return;
@@ -2904,7 +3018,7 @@
       // ignore
     }
     showMemoryBanner();
-      }
+  }
 
   function renderDormantView() {
     const pendingMemos = getPendingTodoMemos();
@@ -2974,7 +3088,7 @@
       ).join('');
 
     const themeGridHtml = THEME_OPTIONS.map((t) => {
-      const active = (state.settings.themeId || 'classic-paper') === t.id;
+      const active = (state.settings.themeId || 'warm-flat') === t.id;
       return `
         <button type="button" class="theme-option-btn ${active ? 'active' : ''}" data-action="select-theme" data-theme-id="${escapeHtml(t.id)}">
           <span class="theme-swatch" style="background:${t.bg};">
@@ -3068,7 +3182,7 @@
           • <strong>홈 화면 앱으로 쓰기</strong>: Safari 하단 공유 버튼 → <em>홈 화면에 추가</em><br/>
           • <strong>잠금 화면 바로 쓰기 (추후 제공 예정)</strong>: 단축어 앱의 <em>URL 열기</em>는 일반 Safari로 열려 홈 화면 앱의 기록과 연동되지 않습니다. 홈 화면 앱과 연동되는 빠른 쓰기 기능은 추후 업데이트로 제공될 예정입니다.
         </div>
-        <div class="sys-label" style="opacity:0.65; text-align:right;">오늘 한 장 · v39</div>
+        <div class="sys-label" style="opacity:0.65; text-align:right;">오늘 한 장 · v40</div>
       </section>
     `;
   }
@@ -3215,6 +3329,12 @@
         state.searchQuery = e.target.value;
         if (clearBtn) clearBtn.classList.toggle('hidden', !state.searchQuery);
         if (bodyEl) bodyEl.innerHTML = renderAllRecordsBody();
+      });
+      bodyEl?.addEventListener('keydown', (e) => {
+        if (e.target && e.target.id === 'date-memo-input' && e.key === 'Enter') {
+          e.preventDefault();
+          addMemoForSelectedDay(e.target.value);
+        }
       });
     }
 
@@ -3537,8 +3657,19 @@
         }
         case 'select-day': {
           state.selectedDayKey = target.dataset.dayKey;
+          const selDate = parseDayKey(state.selectedDayKey);
+          state.calendarMonth = new Date(selDate.getFullYear(), selDate.getMonth(), 1);
           state.editingMemoID = null;
           render();
+          break;
+        }
+        case 'add-date-memo': {
+          const inp = document.getElementById('date-memo-input');
+          if (inp && inp.value.trim()) {
+            addMemoForSelectedDay(inp.value);
+          } else {
+            inp?.focus();
+          }
           break;
         }
         case 'prev-month': {
