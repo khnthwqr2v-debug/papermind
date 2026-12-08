@@ -1531,3 +1531,259 @@ body.is-composing .scroll-top-row {
   from { opacity: 0; transform: translateY(8px) scale(0.97); }
   to { opacity: 1; transform: translateY(0) scale(1); }
 }
+
+/* Theme Picker UI */
+.theme-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+}
+
+.theme-option-btn {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  border: 1.5px solid var(--border);
+  background-color: var(--card-bg);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.theme-option-btn.active {
+  border-color: var(--accent);
+  background-color: var(--accent-soft);
+}
+
+.theme-swatch {
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  border: 1px solid rgba(0, 0, 0, 0.12);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.theme-swatch-dot {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+}
+
+.theme-option-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.theme-option-name {
+  font-size: calc(var(--sys-size) - 1.5px);
+  font-weight: 700;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.theme-option-desc {
+  font-size: 10.5px;
+  color: var(--ink-sub);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* =========================================================
+   THEME PRESETS (1: classic-paper, 2: warm-flat,
+                  3: mono-ink [default], 4: cobalt-white, 5: mustard-white)
+   ========================================================= */
+
+/* 1. Classic Warm Paper Card (Original v30 Look) */
+html[data-theme="classic-paper"] {
+  --bg: #F9F6F0;
+  --card-bg: #FFFDF9;
+  --sheet-bg: #FFFEFB;
+  --surface-subtle: #F2ECE0;
+  --border: #E0D7C6;
+  --border-soft: rgba(224, 215, 198, 0.65);
+  --ink: #2C2A29;
+  --ink-sub: #736E66;
+  --accent: #D95D39;
+  --accent-soft: rgba(217, 93, 57, 0.12);
+  --highlight: #FAECB8;
+}
+
+html[data-theme="classic-paper"] .main-content {
+  background-color: var(--bg);
+  padding: 14px 16px 26px;
+  gap: 14px;
+}
+
+html[data-theme="classic-paper"] .paper-surface {
+  background-color: var(--sheet-bg);
+  background-image:
+    radial-gradient(rgba(125, 107, 82, 0.05) 0.7px, transparent 0.7px),
+    radial-gradient(rgba(255, 255, 255, 0.7) 0.7px, transparent 0.7px);
+  background-size: 16px 16px, 23px 23px;
+  background-position: 0 0, 7px 11px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  box-shadow: 0 2px 8px rgba(44, 42, 41, 0.045);
+}
+
+html[data-theme="classic-paper"] .plain-card {
+  background-color: var(--card-bg);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  box-shadow: 0 2px 6px rgba(44, 42, 41, 0.03);
+}
+
+html[data-theme="classic-paper"] .main-content > .paper-surface + .paper-surface,
+html[data-theme="classic-paper"] .main-content > .plain-card + .plain-card,
+html[data-theme="classic-paper"] .main-content > .paper-surface + .plain-card,
+html[data-theme="classic-paper"] .main-content > .plain-card + .paper-surface,
+html[data-theme="classic-paper"] .all-records-body > .paper-surface + .paper-surface {
+  border-top: 1px solid var(--border);
+  padding-top: 16px;
+}
+
+html[data-theme="classic-paper"] .sheet-card,
+html[data-theme="classic-paper"] .drawer-card,
+html[data-theme="classic-paper"] .cluster-card,
+html[data-theme="classic-paper"] .calendar-card,
+html[data-theme="classic-paper"] .librarian-header,
+html[data-theme="classic-paper"] .settings-group {
+  padding: 15px 16px;
+}
+
+html[data-theme="classic-paper"] .sheet-title {
+  font-size: calc(var(--sys-size) + 2.5px);
+  font-weight: 700;
+}
+
+html[data-theme="classic-paper"] .sheet-checklist-box {
+  background-color: var(--bg);
+  border-radius: 12px;
+  padding: 12px;
+  border-bottom: none;
+}
+
+html[data-theme="classic-paper"] .sheet-checklist-heading {
+  color: var(--accent);
+}
+
+html[data-theme="classic-paper"] .composer-dock {
+  background-color: transparent;
+  border-top: none;
+  padding: 6px 16px 10px;
+}
+
+html[data-theme="classic-paper"] .composer-card {
+  padding: 9px 11px;
+}
+
+html[data-theme="classic-paper"] .pill-action-btn.has-pending {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border: 1px solid rgba(217, 93, 57, 0.32);
+}
+
+html[data-theme="classic-paper"] .pill-action-btn.has-pending .pill-dot {
+  background-color: var(--accent);
+}
+
+html[data-theme="classic-paper"] .check-circle {
+  border-color: var(--accent);
+}
+
+html[data-theme="classic-paper"] .check-row.done .check-circle {
+  background-color: var(--ink-sub);
+  border-color: var(--ink-sub);
+}
+
+html[data-theme="classic-paper"] .tab-bar {
+  background-color: var(--card-bg);
+}
+
+/* 2. Warm Flat (Original Warm Palette + Full-Bleed Edge-to-Edge Layout) */
+html[data-theme="warm-flat"] {
+  --bg: #F9F6F0;
+  --card-bg: #F9F6F0;
+  --sheet-bg: #F9F6F0;
+  --surface-subtle: #EFE9DD;
+  --border: #E4DAC8;
+  --border-soft: rgba(214, 203, 184, 0.55);
+  --ink: #252321;
+  --ink-sub: #736D65;
+  --accent: #D95D39;
+  --accent-soft: rgba(217, 93, 57, 0.12);
+}
+
+html[data-theme="warm-flat"] .main-content,
+html[data-theme="warm-flat"] .composer-dock,
+html[data-theme="warm-flat"] .tab-bar {
+  background-color: var(--bg);
+}
+
+html[data-theme="warm-flat"] .pill-action-btn.has-pending {
+  background: var(--accent);
+  color: #FFFFFF;
+}
+
+html[data-theme="warm-flat"] .check-circle {
+  border-color: #C9BEB0;
+}
+
+html[data-theme="warm-flat"] .check-row.done .check-circle {
+  background-color: var(--accent);
+  border-color: var(--accent);
+}
+
+/* 4. Deep Blue Accent (Pure White + Cobalt Blue) */
+html[data-theme="cobalt-white"] {
+  --accent: #1D4ED8;
+  --accent-soft: rgba(29, 78, 216, 0.09);
+}
+
+html[data-theme="cobalt-white"] .pill-action-btn.has-pending {
+  background: var(--accent);
+  color: #FFFFFF;
+}
+
+html[data-theme="cobalt-white"] .check-row.done .check-circle {
+  background-color: var(--accent);
+  border-color: var(--accent);
+}
+
+html[data-theme="cobalt-white"] .composer-textarea:focus,
+html[data-theme="cobalt-white"] .settings-select:focus,
+html[data-theme="cobalt-white"] .settings-input:focus {
+  border-color: var(--accent);
+}
+
+/* 5. Mustard Accent (Pure White + Apple Notes Warm Mustard) */
+html[data-theme="mustard-white"] {
+  --accent: #C88A00;
+  --accent-soft: rgba(200, 138, 0, 0.11);
+}
+
+html[data-theme="mustard-white"] .pill-action-btn.has-pending {
+  background: var(--accent);
+  color: #FFFFFF;
+}
+
+html[data-theme="mustard-white"] .check-row.done .check-circle {
+  background-color: var(--accent);
+  border-color: var(--accent);
+}
+
+html[data-theme="mustard-white"] .composer-textarea:focus,
+html[data-theme="mustard-white"] .settings-select:focus,
+html[data-theme="mustard-white"] .settings-input:focus {
+  border-color: var(--accent);
+}
