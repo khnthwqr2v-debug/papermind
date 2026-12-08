@@ -733,13 +733,33 @@ body.is-composing .scroll-top-row {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  background-color: var(--bg);
+  background-color: var(--surface-subtle);
   border: 1px solid var(--border);
   border-radius: 999px;
-  padding: 3px 8px 3px 9px;
+  padding: 4px 9px 4px 10px;
   font-size: calc(var(--sys-size) - 2.5px);
   color: var(--ink);
   max-width: 100%;
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.entry-check-chip:active {
+  border-color: var(--accent);
+}
+
+.entry-check-chip.is-add-chip {
+  border-style: dashed;
+  background-color: transparent;
+  color: var(--ink-sub);
+}
+
+.entry-check-chip.is-add-chip:hover,
+.entry-check-chip.is-add-chip:active {
+  border-color: var(--accent);
+  color: var(--accent);
+  background-color: var(--accent-soft);
 }
 
 .entry-check-chip.done {
