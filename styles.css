@@ -1532,6 +1532,63 @@ body.is-composing .scroll-top-row {
   to { opacity: 1; transform: translateY(0) scale(1); }
 }
 
+@keyframes memoryToastDrop {
+  from { opacity: 0; transform: translate(-50%, -14px); }
+  to { opacity: 1; transform: translate(-50%, 0); }
+}
+
+/* Toss-Style Top Floating Memory Notification Banner */
+.memory-top-toast {
+  position: fixed;
+  top: calc(12px + var(--safe-top));
+  left: 50%;
+  transform: translateX(-50%);
+  width: calc(100% - 28px);
+  max-width: 460px;
+  z-index: 65;
+  background-color: var(--card-bg);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 12px 14px;
+  box-shadow: 0 10px 28px rgba(17, 17, 17, 0.12);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  cursor: pointer;
+  animation: memoryToastDrop 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.memory-top-toast-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.memory-top-toast-kicker {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--accent);
+}
+
+.memory-top-toast-close {
+  border: none;
+  background: transparent;
+  color: var(--ink-sub);
+  font-size: 16px;
+  line-height: 1;
+  padding: 0 4px;
+  cursor: pointer;
+}
+
+.memory-top-toast-preview {
+  font-family: var(--write-font);
+  font-size: 13.5px;
+  line-height: 1.45;
+  color: var(--ink);
+  word-break: keep-all;
+}
+
 /* Theme Picker UI */
 .theme-grid {
   display: grid;
