@@ -1278,6 +1278,12 @@
     if (state.editingMemoID === memoId) {
       state.editingMemoID = null;
     }
+    if (state.memoryPopupMemoId === memoId) {
+      closeMemoryPopup();
+    }
+    if (state.memoryBannerMemoId === memoId) {
+      dismissMemoryBanner();
+    }
     saveMemos();
     render();
     showToast('기록을 지웠어요.', {
@@ -1412,17 +1418,9 @@
     render();
   }
 
-  function markMemoReviewed(memoId) {
-    const memo = state.memos.find((m) => m.id === memoId);
-    if (!memo) return;
-    memo.lastViewedAt = new Date().toISOString();
-    saveMemos();
-    render();
-    showToast('오늘 다시 확인한 기록으로 옮겼어요.');
-  }
-
   function openMemoInPaperSheet(memo) {
     state.editingMemoID = null;
+    state.searchQuery = '';
     if (isToday(memo.createdAt)) {
       state.activeTab = 'today';
     } else {
@@ -1973,7 +1971,7 @@
         </section>
       </div>
     `;
-  }
+                                                                                              }
 
   function renderAllRecordsBody() {
     const q = state.searchQuery.trim().toLowerCase();
@@ -2980,7 +2978,7 @@
   function closeMemoryPopup() {
     state.memoryPopupMemoId = null;
     renderMemoryModal();
-  }
+      }
 
   function renderMemoryModal() {
     const slot = document.getElementById('memory-modal-slot');
@@ -3229,7 +3227,7 @@
           • <strong>홈 화면 앱으로 쓰기</strong>: Safari 하단 공유 버튼 → <em>홈 화면에 추가</em><br/>
           • <strong>잠금 화면 바로 쓰기 (추후 제공 예정)</strong>: 단축어 앱의 <em>URL 열기</em>는 일반 Safari로 열려 홈 화면 앱의 기록과 연동되지 않습니다. 홈 화면 앱과 연동되는 빠른 쓰기 기능은 추후 업데이트로 제공될 예정입니다.
         </div>
-        <div class="sys-label" style="opacity:0.65; text-align:right;">오늘 한 장 · v42</div>
+        <div class="sys-label" style="opacity:0.65; text-align:right;">오늘 한 장 · v43</div>
       </section>
     `;
   }
@@ -3384,7 +3382,12 @@
         if (clearBtn) clearBtn.classList.toggle('hidden', !state.searchQuery);
         if (bodyEl) bodyEl.innerHTML = renderAllRecordsBody();
         if (composerSlotEl && hadQuery !== hasQuery) {
-          composerSlotEl.classList.toggle('hidden', hasQuery);
+          if (!hasQuery && !composerSlotEl.innerHTML.trim()) {
+            render();
+            document.getElementById('all-search-input')?.focus();
+          } else {
+            composerSlotEl.classList.toggle('hidden', hasQuery);
+          }
         }
       });
     }
@@ -3574,11 +3577,6 @@
       const memoId = target.dataset.memoId;
 
       switch (action) {
-        case 'focus-composer': {
-          const comp = document.getElementById('composer-input');
-          comp?.focus();
-          break;
-        }
         case 'scroll-to-top': {
           document.getElementById('main-content')?.scrollTo({ top: 0, behavior: 'smooth' });
           break;
@@ -3622,15 +3620,8 @@
         }
         case 'clear-search': {
           state.searchQuery = '';
-          const searchInp = document.getElementById('all-search-input');
-          const clearBtn = document.getElementById('btn-clear-search');
-          const bodyEl = document.getElementById('all-records-body');
-          const composerSlotEl = document.getElementById('bottom-composer-slot');
-          if (searchInp) searchInp.value = '';
-          if (clearBtn) clearBtn.classList.add('hidden');
-          if (bodyEl) bodyEl.innerHTML = renderAllRecordsBody();
-          if (composerSlotEl) composerSlotEl.classList.remove('hidden');
-          searchInp?.focus();
+          render();
+          document.getElementById('all-search-input')?.focus();
           break;
         }
         case 'open-pending-todos': {
@@ -3716,15 +3707,6 @@
           render();
           break;
         }
-        case 'add-date-memo': {
-          const inp = document.getElementById('date-memo-input');
-          if (inp && inp.value.trim()) {
-            addMemoForSelectedDay(inp.value);
-          } else {
-            inp?.focus();
-          }
-          break;
-        }
         case 'prev-month': {
           state.calendarMonth = new Date(
             state.calendarMonth.getFullYear(),
@@ -3773,11 +3755,6 @@
           ThoughtGraph.resetView();
           break;
         }
-        case 'select-category': {
-          state.selectedCategory = target.dataset.category;
-          render();
-          break;
-        }
         case 'run-librarian': {
           runLibrarianClustering();
           break;
@@ -3789,10 +3766,6 @@
         case 'jump-memo': {
           const memo = state.memos.find((m) => m.id === memoId);
           if (memo) openMemoInPaperSheet(memo);
-          break;
-        }
-        case 'mark-reviewed': {
-          markMemoReviewed(memoId);
           break;
         }
         case 'select-theme': {
@@ -3849,7 +3822,11 @@
             state.memos = [];
             state.lastDeleted = null;
             state.searchQuery = '';
+            state.draftText = '';
+            state.dateDraftText = '';
             state.editingMemoID = null;
+            dismissMemoryBanner();
+            closeMemoryPopup();
             saveMemos();
             render();
             showToast('모든 기록을 비웠어요.');
