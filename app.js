@@ -67,8 +67,8 @@
   ];
 
   const THEME_OPTIONS = [
-    { id: 'classic-paper', label: '종이 카드', desc: '기존 따뜻한 카드', bg: '#F9F6F0', accent: '#D95D39', metaColor: '#F9F6F0', graphHighlight: '#D95D39' },
-    { id: 'warm-flat', label: '따뜻한 백지', desc: '기존 색감 · 풀스크린', bg: '#F9F6F0', accent: '#D95D39', metaColor: '#F9F6F0', graphHighlight: '#D95D39' },
+    { id: 'classic-paper', label: '종이 카드', desc: '기본 따뜻한 카드', bg: '#F9F6F0', accent: '#D95D39', metaColor: '#F9F6F0', graphHighlight: '#D95D39' },
+    { id: 'warm-flat', label: '따뜻한 백지', desc: '기본 색감 · 풀스크린', bg: '#F9F6F0', accent: '#D95D39', metaColor: '#F9F6F0', graphHighlight: '#D95D39' },
     { id: 'mono-ink', label: '모노크롬', desc: '순백 · 먹색 잉크', bg: '#FFFFFF', accent: '#18181B', metaColor: '#FFFFFF', graphHighlight: '#FFFFFF' },
     { id: 'cobalt-white', label: '딥 블루', desc: '순백 · 코발트 포인트', bg: '#FFFFFF', accent: '#1D4ED8', metaColor: '#FFFFFF', graphHighlight: '#3B82F6' },
     { id: 'mustard-white', label: '머스타드', desc: '순백 · 머스타드 포인트', bg: '#FFFFFF', accent: '#C88A00', metaColor: '#FFFFFF', graphHighlight: '#EAB308' }
@@ -3060,7 +3060,7 @@
           • <strong>홈 화면 앱으로 쓰기</strong>: Safari 하단 공유 버튼 → <em>홈 화면에 추가</em><br/>
           • <strong>잠금 화면 바로 쓰기 (추후 제공 예정)</strong>: 단축어 앱의 <em>URL 열기</em>는 일반 Safari로 열려 홈 화면 앱의 기록과 연동되지 않습니다. 홈 화면 앱과 연동되는 빠른 쓰기 기능은 추후 업데이트로 제공될 예정입니다.
         </div>
-        <div class="sys-label" style="opacity:0.65; text-align:right;">오늘 한 장 · v34</div>
+        <div class="sys-label" style="opacity:0.65; text-align:right;">오늘 한 장 · v35</div>
       </section>
     `;
   }
