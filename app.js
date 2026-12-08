@@ -75,7 +75,7 @@
   ];
 
   const DEFAULT_SETTINGS = {
-    themeId: 'mono-ink',
+    themeId: 'classic-paper',
     systemFontId: 'system-sans',
     systemFontSize: 14,
     writingFontId: 'system-sans',
@@ -610,7 +610,8 @@
     selectedDayKey: toDayKey(new Date()),
     currentDayKey: toDayKey(new Date()),
     pendingFocusComposer: false,
-    memoryPopupMemoId: null
+    memoryPopupMemoId: null,
+    memoryBannerMemoId: null
   };
 
   // MARK: - Persistence
@@ -755,7 +756,7 @@
     const root = document.documentElement;
     const sysFont = FONT_OPTIONS.find((f) => f.id === state.settings.systemFontId) || FONT_OPTIONS[0];
     const writeFont = FONT_OPTIONS.find((f) => f.id === state.settings.writingFontId) || FONT_OPTIONS[0];
-    const theme = THEME_OPTIONS.find((t) => t.id === state.settings.themeId) || THEME_OPTIONS[2];
+    const theme = THEME_OPTIONS.find((t) => t.id === state.settings.themeId) || THEME_OPTIONS[0];
 
     root.dataset.theme = theme.id;
     const metaTheme = document.querySelector('meta[name="theme-color"]');
@@ -1979,7 +1980,7 @@
       `;
 
     return calendarHtml + sheetHtml;
-  }
+                                           }
 
   function renderAllRecordsView() {
     const searchHtml = `
@@ -2246,7 +2247,7 @@
         const isNear = !selectedId || neighborIds.has(n.id);
         const r = Math.max(5.5, n.radius * Math.min(1.25, Math.max(0.8, cam.scale)));
 
-        const activeTheme = THEME_OPTIONS.find((t) => t.id === state.settings.themeId) || THEME_OPTIONS[2];
+        const activeTheme = THEME_OPTIONS.find((t) => t.id === state.settings.themeId) || THEME_OPTIONS[0];
         if (isSel) {
           ctx.beginPath();
           ctx.arc(p.x, p.y, r + 6, 0, Math.PI * 2);
@@ -2761,7 +2762,46 @@
     return chosen;
   }
 
+  let memoryBannerTimer = null;
+  let memoryBannerOutsideCleanup = null;
+
+  function dismissMemoryBanner() {
+    clearTimeout(memoryBannerTimer);
+    memoryBannerTimer = null;
+    if (memoryBannerOutsideCleanup) {
+      memoryBannerOutsideCleanup();
+      memoryBannerOutsideCleanup = null;
+    }
+    if (!state.memoryBannerMemoId) return;
+    state.memoryBannerMemoId = null;
+    renderMemoryModal();
+  }
+
+  function showMemoryBanner(excludeId = null) {
+    const picked = pickNextDormantReflection(excludeId);
+    if (!picked) return;
+    dismissMemoryBanner();
+    state.memoryPopupMemoId = null;
+    state.memoryBannerMemoId = picked.id;
+    renderMemoryModal();
+
+    memoryBannerTimer = setTimeout(dismissMemoryBanner, 6500);
+    setTimeout(() => {
+      if (!state.memoryBannerMemoId) return;
+      const onOutsideTap = (ev) => {
+        const toastEl = document.querySelector('.memory-top-toast');
+        if (toastEl && toastEl.contains(ev.target)) return;
+        dismissMemoryBanner();
+      };
+      document.addEventListener('pointerdown', onOutsideTap, true);
+      memoryBannerOutsideCleanup = () => {
+        document.removeEventListener('pointerdown', onOutsideTap, true);
+      };
+    }, 80);
+  }
+
   function openMemoryPopup(excludeId = null) {
+    dismissMemoryBanner();
     const picked = pickNextDormantReflection(excludeId);
     if (!picked) return;
     state.memoryPopupMemoId = picked.id;
@@ -2776,46 +2816,70 @@
   function renderMemoryModal() {
     const slot = document.getElementById('memory-modal-slot');
     if (!slot) return;
-    if (!state.memoryPopupMemoId) {
-      slot.innerHTML = '';
-      return;
-    }
-    const memo = state.memos.find((m) => m.id === state.memoryPopupMemoId);
-    if (!memo) {
-      state.memoryPopupMemoId = null;
-      slot.innerHTML = '';
-      return;
-    }
-    const reflections = getDormantReflectionMemos();
-    const ageDays = Math.max(7, daysBetween(memo.createdAt, new Date()));
 
-    slot.innerHTML = `
-      <div class="memory-modal-backdrop" data-action="close-memory-popup-backdrop">
-        <section class="paper-surface memory-modal-card" role="dialog" aria-modal="true" aria-label="잠든 기록 꺼내보기">
-          <div class="memory-modal-eyebrow">
-            <span class="memory-modal-kicker">${ageDays}일 전의 생각</span>
-            <span class="tag-badge">${escapeHtml(memo.internalCategory)}</span>
-          </div>
-          <div class="sys-label">${escapeHtml(formatKoreanDate(memo.createdAt, true))}</div>
-          <div class="memory-modal-body">
-            <div class="writing-text">${escapeHtml(memo.content)}</div>
-          </div>
-          <div class="memory-modal-actions">
-            <div>
-              ${
-                reflections.length > 1
-                  ? `<button type="button" class="btn-secondary" data-action="rotate-memory-popup">다른 기록</button>`
-                  : ''
-              }
+    if (state.memoryPopupMemoId) {
+      const memo = state.memos.find((m) => m.id === state.memoryPopupMemoId);
+      if (!memo) {
+        state.memoryPopupMemoId = null;
+        slot.innerHTML = '';
+        return;
+      }
+      const reflections = getDormantReflectionMemos();
+      const ageDays = Math.max(7, daysBetween(memo.createdAt, new Date()));
+
+      slot.innerHTML = `
+        <div class="memory-modal-backdrop" data-action="close-memory-popup-backdrop">
+          <section class="paper-surface memory-modal-card" role="dialog" aria-modal="true" aria-label="잠든 기록 꺼내보기">
+            <div class="memory-modal-eyebrow">
+              <span class="memory-modal-kicker">${ageDays}일 전의 생각</span>
+              <span class="tag-badge">${escapeHtml(memo.internalCategory)}</span>
             </div>
-            <div style="display:flex; gap:8px;">
-              <button type="button" class="btn-secondary" data-action="close-memory-popup">닫기</button>
-              <button type="button" class="btn-primary" style="padding:6px 13px; font-size:12px;" data-action="jump-from-memory-popup" data-memo-id="${escapeHtml(memo.id)}">종이로 이동</button>
+            <div class="sys-label">${escapeHtml(formatKoreanDate(memo.createdAt, true))}</div>
+            <div class="memory-modal-body">
+              <div class="writing-text">${escapeHtml(memo.content)}</div>
             </div>
+            <div class="memory-modal-actions">
+              <div>
+                ${
+                  reflections.length > 1
+                    ? `<button type="button" class="btn-secondary" data-action="rotate-memory-popup">다른 기록</button>`
+                    : ''
+                }
+              </div>
+              <div style="display:flex; gap:8px;">
+                <button type="button" class="btn-secondary" data-action="close-memory-popup">닫기</button>
+                <button type="button" class="btn-primary" style="padding:6px 13px; font-size:12px;" data-action="jump-from-memory-popup" data-memo-id="${escapeHtml(memo.id)}">종이로 이동</button>
+              </div>
+            </div>
+          </section>
+        </div>
+      `;
+      return;
+    }
+
+    if (state.memoryBannerMemoId) {
+      const memo = state.memos.find((m) => m.id === state.memoryBannerMemoId);
+      if (!memo) {
+        state.memoryBannerMemoId = null;
+        slot.innerHTML = '';
+        return;
+      }
+      const ageDays = Math.max(7, daysBetween(memo.createdAt, new Date()));
+      const preview = memo.content.replace(/\s+/g, ' ').trim();
+
+      slot.innerHTML = `
+        <div class="memory-top-toast" role="status" data-action="expand-memory-banner" data-memo-id="${escapeHtml(memo.id)}">
+          <div class="memory-top-toast-head">
+            <span class="memory-top-toast-kicker">${ageDays}일 전의 생각 · ${escapeHtml(memo.internalCategory)}</span>
+            <button type="button" class="memory-top-toast-close" aria-label="알림 닫기" data-action="dismiss-memory-banner">×</button>
           </div>
-        </section>
-      </div>
-    `;
+          <div class="memory-top-toast-preview">${escapeHtml(preview.length > 68 ? `${preview.slice(0, 68)}…` : preview)}</div>
+        </div>
+      `;
+      return;
+    }
+
+    slot.innerHTML = '';
   }
 
   function maybeAutoOpenMemoryPopup() {
@@ -2831,8 +2895,8 @@
     } catch {
       // ignore
     }
-    openMemoryPopup();
-  }
+    showMemoryBanner();
+      }
 
   function renderDormantView() {
     const pendingMemos = getPendingTodoMemos();
@@ -2893,7 +2957,7 @@
         })
         .join('')}
     `;
-        }
+  }
 
   function renderSettingsView() {
     const fontOptsHtml = (selectedId) =>
@@ -2902,7 +2966,7 @@
       ).join('');
 
     const themeGridHtml = THEME_OPTIONS.map((t) => {
-      const active = (state.settings.themeId || 'mono-ink') === t.id;
+      const active = (state.settings.themeId || 'classic-paper') === t.id;
       return `
         <button type="button" class="theme-option-btn ${active ? 'active' : ''}" data-action="select-theme" data-theme-id="${escapeHtml(t.id)}">
           <span class="theme-swatch" style="background:${t.bg};">
@@ -2996,7 +3060,7 @@
           • <strong>홈 화면 앱으로 쓰기</strong>: Safari 하단 공유 버튼 → <em>홈 화면에 추가</em><br/>
           • <strong>잠금 화면 바로 쓰기 (추후 제공 예정)</strong>: 단축어 앱의 <em>URL 열기</em>는 일반 Safari로 열려 홈 화면 앱의 기록과 연동되지 않습니다. 홈 화면 앱과 연동되는 빠른 쓰기 기능은 추후 업데이트로 제공될 예정입니다.
         </div>
-        <div class="sys-label" style="opacity:0.65; text-align:right;">오늘 한 장 · v33</div>
+        <div class="sys-label" style="opacity:0.65; text-align:right;">오늘 한 장 · v34</div>
       </section>
     `;
   }
@@ -3399,6 +3463,19 @@
           openMemoryPopup();
           break;
         }
+        case 'expand-memory-banner': {
+          const targetId = memoId || state.memoryBannerMemoId;
+          dismissMemoryBanner();
+          if (targetId && state.memos.some((m) => m.id === targetId)) {
+            state.memoryPopupMemoId = targetId;
+            renderMemoryModal();
+          }
+          break;
+        }
+        case 'dismiss-memory-banner': {
+          dismissMemoryBanner();
+          break;
+        }
         case 'rotate-memory-popup': {
           openMemoryPopup(state.memoryPopupMemoId);
           break;
@@ -3709,14 +3786,16 @@
       state.pendingFocusComposer = true;
     }
 
+    let swReloading = false;
     render();
     if (params.get('compose') !== '1') {
-      setTimeout(maybeAutoOpenMemoryPopup, 360);
+      setTimeout(() => {
+        if (!swReloading) maybeAutoOpenMemoryPopup();
+      }, 950);
     }
 
     if ('serviceWorker' in navigator) {
       const hadController = Boolean(navigator.serviceWorker.controller);
-      let swReloading = false;
       navigator.serviceWorker.addEventListener('controllerchange', () => {
         if (hadController && !swReloading) {
           swReloading = true;
