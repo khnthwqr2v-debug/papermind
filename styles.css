@@ -873,6 +873,99 @@ body.is-composing .scroll-top-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
+}
+
+.cal-nav-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.cal-mode-toggle {
+  border: none;
+  background: transparent;
+  color: var(--ink-sub);
+  font-size: calc(var(--sys-size) - 2px);
+  font-weight: 600;
+  padding: 4px 8px;
+  border-radius: 7px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.cal-mode-toggle.active {
+  background-color: var(--accent-soft);
+  color: var(--accent);
+}
+
+.cal-grid.is-schedule {
+  gap: 3px;
+}
+
+.cal-day.is-schedule-cell {
+  height: auto;
+  min-height: 54px;
+  padding: 4px 2px 4px;
+  justify-content: flex-start;
+  align-items: center;
+  gap: 3px;
+  border-radius: 8px;
+  border-top: 1px solid var(--border-soft);
+  overflow: hidden;
+  min-width: 0;
+}
+
+.cal-day.is-schedule-cell.selected {
+  background-color: var(--surface-subtle);
+  color: var(--ink);
+}
+
+.cal-day-num {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.cal-day.is-schedule-cell.today .cal-day-num {
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.cal-day.is-schedule-cell.selected .cal-day-num {
+  background-color: var(--accent);
+  color: #FFFFFF;
+  font-weight: 700;
+}
+
+.cal-sched-chip {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  padding: 1.5px 3px;
+  border-radius: 4px;
+  background-color: var(--accent-soft);
+  color: var(--accent);
+  font-size: 9.5px;
+  font-weight: 600;
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: center;
+}
+
+.cal-sched-more {
+  font-size: 9px;
+  font-weight: 600;
+  color: var(--ink-sub);
+  line-height: 1;
 }
 
 .cal-nav-btn {
@@ -1060,6 +1153,7 @@ body.is-composing .scroll-top-row {
   padding: 9px 15px;
   min-height: 40px;
 }
+
 /* AI Librarian */
 .librarian-header {
   padding: 0;
