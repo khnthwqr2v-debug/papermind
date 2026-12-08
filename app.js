@@ -608,6 +608,7 @@
     collapseSheetChecklists: false,
     showCompletedChecks: false,
     calendarMonth: new Date(new Date().getFullYear(), new Date().getMonth(), 1),
+    calendarViewMode: 'compact',
     selectedDayKey: toDayKey(new Date()),
     currentDayKey: toDayKey(new Date()),
     pendingFocusComposer: false,
@@ -1972,7 +1973,7 @@
         </section>
       </div>
     `;
-        }
+  }
 
   function renderAllRecordsBody() {
     const q = state.searchQuery.trim().toLowerCase();
@@ -2015,15 +2016,27 @@
 
     const recordDays = new Set();
     const priorityDays = new Set();
+    const scheduleLabelsByDay = new Map();
     const todayKey = toDayKey(new Date());
     for (const m of state.memos) {
       const k = toDayKey(m.createdAt);
       recordDays.add(k);
-      const hasPending = m.checklistItems.some((c) => !c.isCompleted);
-      if (k > todayKey || hasPending) {
+      const pendingItems = m.checklistItems.filter((c) => !c.isCompleted);
+      const isFuture = k > todayKey;
+      if (isFuture || pendingItems.length > 0) {
         priorityDays.add(k);
+        if (!scheduleLabelsByDay.has(k)) scheduleLabelsByDay.set(k, []);
+        if (pendingItems.length > 0) {
+          for (const item of pendingItems) {
+            scheduleLabelsByDay.get(k).push(item.title);
+          }
+        } else if (isFuture) {
+          scheduleLabelsByDay.get(k).push(m.content.replace(/\s+/g, ' ').trim());
+        }
       }
     }
+
+    const isScheduleMode = state.calendarViewMode === 'schedule';
 
     let cellsHtml = '';
     for (let i = 0; i < startWeekday; i++) {
@@ -2035,17 +2048,39 @@
       const isT = key === todayKey;
       const isPrio = priorityDays.has(key);
       const hasRec = recordDays.has(key);
-      const dotHtml = isPrio
-        ? '<span class="cal-dot is-priority"></span>'
-        : hasRec
-          ? '<span class="cal-dot is-subtle"></span>'
-          : '<span style="height:6px;"></span>';
-      cellsHtml += `
-        <button type="button" class="cal-day ${isSel ? 'selected' : ''} ${isT ? 'today' : ''}" data-action="select-day" data-day-key="${key}">
-          <span>${d}</span>
-          ${dotHtml}
-        </button>
-      `;
+
+      if (isScheduleMode) {
+        const labels = scheduleLabelsByDay.get(key) || [];
+        const firstLabel = labels[0] || '';
+        const extraCount = labels.length > 1 ? labels.length - 1 : 0;
+        const scheduleContentHtml = firstLabel
+          ? `
+            <span class="cal-sched-chip">${escapeHtml(firstLabel)}</span>
+            ${extraCount > 0 ? `<span class="cal-sched-more">+${extraCount}</span>` : ''}
+          `
+          : hasRec
+            ? '<span class="cal-dot is-subtle" style="margin-top:4px;"></span>'
+            : '';
+
+        cellsHtml += `
+          <button type="button" class="cal-day is-schedule-cell ${isSel ? 'selected' : ''} ${isT ? 'today' : ''}" data-action="select-day" data-day-key="${key}">
+            <span class="cal-day-num">${d}</span>
+            ${scheduleContentHtml}
+          </button>
+        `;
+      } else {
+        const dotHtml = isPrio
+          ? '<span class="cal-dot is-priority"></span>'
+          : hasRec
+            ? '<span class="cal-dot is-subtle"></span>'
+            : '<span style="height:6px;"></span>';
+        cellsHtml += `
+          <button type="button" class="cal-day ${isSel ? 'selected' : ''} ${isT ? 'today' : ''}" data-action="select-day" data-day-key="${key}">
+            <span>${d}</span>
+            ${dotHtml}
+          </button>
+        `;
+      }
     }
 
     const selectedEntries = state.memos.filter((m) => toDayKey(m.createdAt) === state.selectedDayKey);
@@ -2055,15 +2090,20 @@
     const calendarHtml = `
       <section class="plain-card calendar-card">
         <div class="cal-header">
-          <button type="button" class="cal-nav-btn" data-action="prev-month" aria-label="이전 달">‹</button>
-          <span class="sys-title">${year}년 ${month + 1}월</span>
-          <button type="button" class="cal-nav-btn" data-action="next-month" aria-label="다음 달">›</button>
+          <div class="cal-nav-group">
+            <button type="button" class="cal-nav-btn" data-action="prev-month" aria-label="이전 달">‹</button>
+            <span class="sys-title">${year}년 ${month + 1}월</span>
+            <button type="button" class="cal-nav-btn" data-action="next-month" aria-label="다음 달">›</button>
+          </div>
+          <button type="button" class="cal-mode-toggle ${isScheduleMode ? 'active' : ''}" data-action="toggle-cal-mode">
+            ${isScheduleMode ? '간단히' : '일정 보기'}
+          </button>
         </div>
         <div class="cal-weekdays">
           <div class="cal-weekday">일</div><div class="cal-weekday">월</div><div class="cal-weekday">화</div>
           <div class="cal-weekday">수</div><div class="cal-weekday">목</div><div class="cal-weekday">금</div><div class="cal-weekday">토</div>
         </div>
-        <div class="cal-grid">${cellsHtml}</div>
+        <div class="cal-grid ${isScheduleMode ? 'is-schedule' : ''}">${cellsHtml}</div>
       </section>
     `;
 
@@ -2927,7 +2967,7 @@
         document.removeEventListener('pointerdown', onOutsideTap, true);
       };
     }, 80);
-    }
+  }
 
   function openMemoryPopup(excludeId = null) {
     dismissMemoryBanner();
@@ -3189,7 +3229,7 @@
           • <strong>홈 화면 앱으로 쓰기</strong>: Safari 하단 공유 버튼 → <em>홈 화면에 추가</em><br/>
           • <strong>잠금 화면 바로 쓰기 (추후 제공 예정)</strong>: 단축어 앱의 <em>URL 열기</em>는 일반 Safari로 열려 홈 화면 앱의 기록과 연동되지 않습니다. 홈 화면 앱과 연동되는 빠른 쓰기 기능은 추후 업데이트로 제공될 예정입니다.
         </div>
-        <div class="sys-label" style="opacity:0.65; text-align:right;">오늘 한 장 · v41</div>
+        <div class="sys-label" style="opacity:0.65; text-align:right;">오늘 한 장 · v42</div>
       </section>
     `;
   }
@@ -3700,6 +3740,11 @@
             state.calendarMonth.getMonth() + 1,
             1
           );
+          render();
+          break;
+        }
+        case 'toggle-cal-mode': {
+          state.calendarViewMode = state.calendarViewMode === 'schedule' ? 'compact' : 'schedule';
           render();
           break;
         }
