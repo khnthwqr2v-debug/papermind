@@ -587,6 +587,7 @@
   const state = {
     activeTab: 'today',
     draftText: '',
+    dateDraftText: '',
     memos: [],
     ignoredTodoPhrases: [],
     settings: { ...DEFAULT_SETTINGS },
@@ -978,6 +979,7 @@
       return results;
     }
   };
+
   function refreshLocalOrganization() {
     if (state.memos.length === 0) {
       state.clusters = [];
@@ -1171,7 +1173,8 @@
     };
 
     state.memos.push(memo);
-    if (!customDate) state.draftText = '';
+    if (customDate) state.dateDraftText = '';
+    else state.draftText = '';
     document.body.classList.remove('is-composing');
     document.documentElement.style.removeProperty('--app-height');
     if (document.activeElement && typeof document.activeElement.blur === 'function') {
@@ -1921,9 +1924,25 @@
     `;
   }
 
-  function renderTodayComposerSlot() {
-    const todayEntries = state.memos.filter((m) => isToday(m.createdAt));
-    const scrollTopHtml = todayEntries.length > 0
+  function renderBottomComposerSlot() {
+    const isAllTab = state.activeTab === 'all';
+    if (isAllTab && state.searchQuery.trim()) return '';
+
+    const todayKey = toDayKey(new Date());
+    const activeDayKey = isAllTab ? (state.selectedDayKey || todayKey) : todayKey;
+    const activeDate = isAllTab ? parseDayKey(activeDayKey) : new Date();
+    const isFuture = isAllTab && activeDayKey > todayKey;
+    const draftVal = isAllTab ? state.dateDraftText : state.draftText;
+
+    const placeholder = isAllTab
+      ? `${formatKoreanDate(activeDate)} ${isFuture ? '일정·할 일 적기...' : '종이에 이어서 적기...'}`
+      : '오늘의 종이에 이어서 적기...';
+    const hintText = isAllTab
+      ? `${formatKoreanDate(activeDate)} · ${isFuture ? '예정된 일정으로 등록됩니다' : '선택한 날짜의 종이'}`
+      : `${formatKoreanDate(new Date())} · 오늘의 종이`;
+
+    const todayEntries = !isAllTab ? state.memos.filter((m) => isToday(m.createdAt)) : [];
+    const scrollTopHtml = !isAllTab && todayEntries.length > 0
       ? `
         <div id="scroll-top-row" class="scroll-top-row is-hidden">
           <button type="button" class="scroll-top-mini" data-action="scroll-to-top" aria-label="맨 위로 올라가기" title="맨 위로">
@@ -1943,17 +1962,18 @@
               class="composer-textarea"
               rows="1"
               enterkeyhint="enter"
-              placeholder="오늘의 종이에 이어서 적기..."
-            >${escapeHtml(state.draftText)}</textarea>
-            <button type="button" id="btn-submit-memo" class="btn-primary composer-submit-btn" ${state.draftText.trim() ? '' : 'disabled'}>기록</button>
+              placeholder="${escapeHtml(placeholder)}"
+            >${escapeHtml(draftVal)}</textarea>
+            <button type="button" id="btn-submit-memo" class="btn-primary composer-submit-btn" ${draftVal.trim() ? '' : 'disabled'}>기록</button>
           </div>
           <div class="composer-foot">
-            <span class="composer-hint">${escapeHtml(formatKoreanDate(new Date()))} · 오늘의 종이</span>
+            <span class="composer-hint">${escapeHtml(hintText)}</span>
           </div>
         </section>
       </div>
     `;
-  }
+        }
+
   function renderAllRecordsBody() {
     const q = state.searchQuery.trim().toLowerCase();
     if (q) {
@@ -2077,27 +2097,13 @@
       `
       : '';
 
-    const dateComposerHtml = `
-      <div class="date-composer-box">
-        <input
-          id="date-memo-input"
-          type="text"
-          class="date-composer-input"
-          placeholder="${escapeHtml(formatKoreanDate(selectedDateObj))} ${isSelectedFuture ? '일정·할 일 적기 (예: 대의원 회의)...' : '기록 추가...'}"
-          autocomplete="off"
-        />
-        <button type="button" class="btn-primary date-composer-btn" data-action="add-date-memo">추가</button>
-      </div>
-    `;
-
     const sheetHtml = selectedEntries.length
-      ? `${renderDailyPaperSheet(selectedEntries, { date: selectedDateObj })}${dateComposerHtml}`
+      ? renderDailyPaperSheet(selectedEntries, { date: selectedDateObj })
       : `
         <section class="plain-card empty-card">
           <div class="empty-title">${escapeHtml(formatKoreanDate(selectedDateObj, true))}</div>
-          <div class="empty-sub">${isSelectedFuture ? '예정된 일정이나 할 일을 미리 적어둘 수 있어요.' : '이 날에는 아직 작성된 종이가 없어요.'}</div>
+          <div class="empty-sub">${isSelectedFuture ? '아래 입력 칸에 예정된 일정이나 할 일을 적어둘 수 있어요.' : '이 날에는 아직 작성된 종이가 없어요.'}</div>
         </section>
-        ${dateComposerHtml}
       `;
 
     return calendarHtml + upcomingHtml + sheetHtml;
@@ -2921,7 +2927,7 @@
         document.removeEventListener('pointerdown', onOutsideTap, true);
       };
     }, 80);
-  }
+    }
 
   function openMemoryPopup(excludeId = null) {
     dismissMemoryBanner();
@@ -2935,6 +2941,7 @@
     state.memoryPopupMemoId = null;
     renderMemoryModal();
   }
+
   function renderMemoryModal() {
     const slot = document.getElementById('memory-modal-slot');
     if (!slot) return;
@@ -3182,7 +3189,7 @@
           • <strong>홈 화면 앱으로 쓰기</strong>: Safari 하단 공유 버튼 → <em>홈 화면에 추가</em><br/>
           • <strong>잠금 화면 바로 쓰기 (추후 제공 예정)</strong>: 단축어 앱의 <em>URL 열기</em>는 일반 Safari로 열려 홈 화면 앱의 기록과 연동되지 않습니다. 홈 화면 앱과 연동되는 빠른 쓰기 기능은 추후 업데이트로 제공될 예정입니다.
         </div>
-        <div class="sys-label" style="opacity:0.65; text-align:right;">오늘 한 장 · v40</div>
+        <div class="sys-label" style="opacity:0.65; text-align:right;">오늘 한 장 · v41</div>
       </section>
     `;
   }
@@ -3234,8 +3241,11 @@
     else if (state.activeTab === 'settings') html = renderSettingsView();
 
     mainEl.innerHTML = html;
+    const hasBottomComposer =
+      state.activeTab === 'today' || (state.activeTab === 'all' && !state.searchQuery.trim());
     if (composerSlotEl) {
-      composerSlotEl.innerHTML = state.activeTab === 'today' ? renderTodayComposerSlot() : '';
+      composerSlotEl.classList.toggle('hidden', !hasBottomComposer);
+      composerSlotEl.innerHTML = hasBottomComposer ? renderBottomComposerSlot() : '';
     }
     updateScrollTopButton();
 
@@ -3251,9 +3261,14 @@
       ThoughtGraph.destroy();
     }
 
-    if (state.activeTab === 'today') {
+    if (hasBottomComposer) {
       const comp = document.getElementById('composer-input');
       const submitBtn = document.getElementById('btn-submit-memo');
+      const submitFromSlot = () => {
+        if (!comp?.value.trim()) return;
+        if (state.activeTab === 'all') addMemoForSelectedDay(comp.value);
+        else addMemo(comp.value);
+      };
 
       const autoResizeComposer = () => {
         if (!comp) return;
@@ -3285,8 +3300,9 @@
         });
 
         comp.addEventListener('input', (e) => {
-          state.draftText = e.target.value;
-          if (submitBtn) submitBtn.disabled = !state.draftText.trim();
+          if (state.activeTab === 'all') state.dateDraftText = e.target.value;
+          else state.draftText = e.target.value;
+          if (submitBtn) submitBtn.disabled = !e.target.value.trim();
           autoResizeComposer();
           if (document.body.classList.contains('is-composing')) {
             scrollComposerAboveKeyboard();
@@ -3296,7 +3312,7 @@
         comp.addEventListener('keydown', (e) => {
           if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && comp.value.trim()) {
             e.preventDefault();
-            addMemo(comp.value);
+            submitFromSlot();
           }
         });
 
@@ -3310,11 +3326,7 @@
         submitBtn.addEventListener('pointerdown', (e) => {
           e.preventDefault();
         });
-        submitBtn.addEventListener('click', () => {
-          if (comp?.value.trim()) {
-            addMemo(comp.value);
-          }
-        });
+        submitBtn.addEventListener('click', submitFromSlot);
       }
     } else {
       document.body.classList.remove('is-composing');
@@ -3326,14 +3338,13 @@
       const clearBtn = document.getElementById('btn-clear-search');
       const bodyEl = document.getElementById('all-records-body');
       searchInp?.addEventListener('input', (e) => {
+        const hadQuery = Boolean(state.searchQuery.trim());
         state.searchQuery = e.target.value;
+        const hasQuery = Boolean(state.searchQuery.trim());
         if (clearBtn) clearBtn.classList.toggle('hidden', !state.searchQuery);
         if (bodyEl) bodyEl.innerHTML = renderAllRecordsBody();
-      });
-      bodyEl?.addEventListener('keydown', (e) => {
-        if (e.target && e.target.id === 'date-memo-input' && e.key === 'Enter') {
-          e.preventDefault();
-          addMemoForSelectedDay(e.target.value);
+        if (composerSlotEl && hadQuery !== hasQuery) {
+          composerSlotEl.classList.toggle('hidden', hasQuery);
         }
       });
     }
@@ -3574,9 +3585,11 @@
           const searchInp = document.getElementById('all-search-input');
           const clearBtn = document.getElementById('btn-clear-search');
           const bodyEl = document.getElementById('all-records-body');
+          const composerSlotEl = document.getElementById('bottom-composer-slot');
           if (searchInp) searchInp.value = '';
           if (clearBtn) clearBtn.classList.add('hidden');
           if (bodyEl) bodyEl.innerHTML = renderAllRecordsBody();
+          if (composerSlotEl) composerSlotEl.classList.remove('hidden');
           searchInp?.focus();
           break;
         }
