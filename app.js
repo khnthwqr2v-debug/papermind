@@ -1510,7 +1510,7 @@
         migratedV2: true,
         checklistItems: [
           { title: '설정 탭에서 글자체·크기 취향대로 고르기', isCompleted: false, source: 'local' },
-          { title: '(선택) 설정에서 무료 Gemini API 키로 AI 사서 켜기', isCompleted: false, source: 'local' }
+          { title: '(선택) 설정에서 무료 Gemini API 키로 AI 사서 업그레이드하기', isCompleted: false, source: 'local' }
         ]
       }
     ];
@@ -3060,7 +3060,7 @@
           • <strong>홈 화면 앱으로 쓰기</strong>: Safari 하단 공유 버튼 → <em>홈 화면에 추가</em><br/>
           • <strong>잠금 화면 바로 쓰기 (추후 제공 예정)</strong>: 단축어 앱의 <em>URL 열기</em>는 일반 Safari로 열려 홈 화면 앱의 기록과 연동되지 않습니다. 홈 화면 앱과 연동되는 빠른 쓰기 기능은 추후 업데이트로 제공될 예정입니다.
         </div>
-        <div class="sys-label" style="opacity:0.65; text-align:right;">오늘 한 장 · v36</div>
+        <div class="sys-label" style="opacity:0.65; text-align:right;">오늘 한 장 · v37</div>
       </section>
     `;
   }
