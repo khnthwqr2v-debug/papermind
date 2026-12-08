@@ -1762,13 +1762,17 @@
       .map((entry, idx) => {
         const divider = idx > 0 ? '<div class="entry-divider"></div>' : '';
         if (state.editingMemoID === entry.id) {
+          const editPreview = String(state.editingText || entry.content || '')
+            .replace(/\s+/g, ' ')
+            .trim();
+          const shortEditPreview = editPreview.length > 22 ? `${editPreview.slice(0, 22)}…` : editPreview;
           const chipsHtml = entry.checklistItems.length
             ? `
               <div class="entry-check-chips">
                 ${entry.checklistItems
                   .map(
                     (item) => `
-                  <span class="entry-check-chip ${item.isCompleted ? 'done' : ''}">
+                  <span class="entry-check-chip ${item.isCompleted ? 'done' : ''}" data-action="toggle-check" data-memo-id="${escapeHtml(entry.id)}" data-item-id="${escapeHtml(item.id)}">
                     <span>${item.isCompleted ? '✓' : '☐'} ${escapeHtml(item.title)}</span>
                     <button type="button" class="entry-check-chip-del" aria-label="체크박스 제거" data-action="remove-edit-check" data-memo-id="${escapeHtml(entry.id)}" data-item-id="${escapeHtml(item.id)}">×</button>
                   </span>
@@ -1777,7 +1781,15 @@
                   .join('')}
               </div>
             `
-            : '';
+            : shortEditPreview
+              ? `
+                <div class="entry-check-chips">
+                  <button type="button" class="entry-check-chip is-add-chip" data-action="convert-memo-to-check" data-memo-id="${escapeHtml(entry.id)}">
+                    <span>☐ ${escapeHtml(shortEditPreview)} · 체크박스 추가</span>
+                  </button>
+                </div>
+              `
+              : '';
 
           return `
             ${divider}
@@ -3060,7 +3072,7 @@
           • <strong>홈 화면 앱으로 쓰기</strong>: Safari 하단 공유 버튼 → <em>홈 화면에 추가</em><br/>
           • <strong>잠금 화면 바로 쓰기 (추후 제공 예정)</strong>: 단축어 앱의 <em>URL 열기</em>는 일반 Safari로 열려 홈 화면 앱의 기록과 연동되지 않습니다. 홈 화면 앱과 연동되는 빠른 쓰기 기능은 추후 업데이트로 제공될 예정입니다.
         </div>
-        <div class="sys-label" style="opacity:0.65; text-align:right;">오늘 한 장 · v37</div>
+        <div class="sys-label" style="opacity:0.65; text-align:right;">오늘 한 장 · v38</div>
       </section>
     `;
   }
