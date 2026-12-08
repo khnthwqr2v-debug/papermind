@@ -1809,10 +1809,6 @@
             </div>
           `;
         }
-        const inlineCheckBtn =
-          entry.checklistItems.length === 0
-            ? `<button type="button" class="inline-add-check-btn" data-action="convert-memo-to-check" data-memo-id="${escapeHtml(entry.id)}">☐ 체크박스 추가</button>`
-            : '';
         return `
           ${divider}
           <div class="entry-swipe-wrap" data-memo-id="${escapeHtml(entry.id)}">
@@ -1821,7 +1817,7 @@
             </div>
             <article class="entry-item entry-tappable entry-swipe-fg" data-action="start-edit" data-memo-id="${escapeHtml(entry.id)}">
               <div class="entry-time-subtle">${escapeHtml(formatKoreanTime(entry.createdAt))}${entry.isGuide ? ' · 시작 가이드' : entry.isSample ? ' · 예시' : ''}</div>
-              <div class="writing-text">${escapeHtml(entry.content)}${inlineCheckBtn}</div>
+              <div class="writing-text">${escapeHtml(entry.content)}</div>
             </article>
           </div>
         `;
@@ -2944,12 +2940,15 @@
         .map((memo) => {
           const pendingItems = memo.checklistItems.filter((item) => !item.isCompleted);
           return `
-          <section class="paper-surface sheet-card">
+          <section class="paper-surface sheet-card dormant-item-card">
             <div class="librarian-memo-top">
-              <span class="tag-badge">${escapeHtml(memo.internalCategory)}</span>
-              <span class="sys-label">${escapeHtml(formatKoreanDate(memo.createdAt, true))}</span>
+              <div class="dormant-item-meta">
+                <span class="tag-badge">${escapeHtml(memo.internalCategory)}</span>
+                <span class="sys-label">${escapeHtml(formatKoreanDate(memo.createdAt, true))}</span>
+              </div>
+              <button type="button" class="jump-link-btn" data-action="jump-memo" data-memo-id="${escapeHtml(memo.id)}">이 종이로 이동 →</button>
             </div>
-            <div class="sheet-checklist-box">
+            <div class="dormant-checklist-list">
               ${pendingItems
                 .map(
                   (item) => `
@@ -2960,9 +2959,6 @@
               `
                 )
                 .join('')}
-            </div>
-            <div style="display:flex; justify-content:flex-end; gap:8px;">
-              <button type="button" class="btn-primary" style="padding:6px 13px; font-size:12px;" data-action="jump-memo" data-memo-id="${escapeHtml(memo.id)}">이 종이로 이동</button>
             </div>
           </section>
         `;
@@ -3072,7 +3068,7 @@
           • <strong>홈 화면 앱으로 쓰기</strong>: Safari 하단 공유 버튼 → <em>홈 화면에 추가</em><br/>
           • <strong>잠금 화면 바로 쓰기 (추후 제공 예정)</strong>: 단축어 앱의 <em>URL 열기</em>는 일반 Safari로 열려 홈 화면 앱의 기록과 연동되지 않습니다. 홈 화면 앱과 연동되는 빠른 쓰기 기능은 추후 업데이트로 제공될 예정입니다.
         </div>
-        <div class="sys-label" style="opacity:0.65; text-align:right;">오늘 한 장 · v38</div>
+        <div class="sys-label" style="opacity:0.65; text-align:right;">오늘 한 장 · v39</div>
       </section>
     `;
   }
