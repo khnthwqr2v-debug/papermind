@@ -1476,7 +1476,7 @@
     const guideDrafts = [
       {
         content:
-                    '오늘 한 장에 오신 걸 환영해요!\n두서없이 적어 내려가도 괜찮아요.\n할 일과 주제별 정리는 오늘 한 장이 해드릴게요.\n\n위 동그라미를 눌러 체크박스를 직접 체험해 보고,\n아래 세팅을 따라 나만의 종이 메모장을 맞춰 보세요.',
+          '오늘 한 장에 오신 걸 환영해요!\n두서없이 적어 내려가도 괜찮아요.\n할 일과 주제별 정리는 오늘 한 장이 해드릴게요.\n\n위 동그라미를 눌러 체크박스를 직접 체험해 보고,\n아래 세팅을 따라 나만의 종이 메모장을 맞춰 보세요.',
         createdAt: todayMinutesAgo(2),
         lastViewedAt: todayMinutesAgo(2),
         isGuide: true,
@@ -1488,7 +1488,7 @@
       },
       {
         content:
-                    "아이폰에서는 일반 Safari와 '홈 화면에 추가' 앱의\n기록이 따로 저장돼요.\n먼저 홈 화면에 추가해 둔 뒤 기록하면 안전해요.\n\n다 읽은 안내 메모는 왼쪽으로 밀거나(←)\n눌러서 바로 지울 수 있고,\n아래 입력 칸에 오늘의 첫 생각을 이어 적을 수 있어요.",
+          "아이폰에서는 일반 Safari와 '홈 화면에 추가' 앱의\n기록이 따로 저장돼요.\n먼저 홈 화면에 추가해 둔 뒤 기록하면 안전해요.\n\n다 읽은 안내 메모는 왼쪽으로 밀거나(←)\n눌러서 바로 지울 수 있고,\n아래 입력 칸에 오늘의 첫 생각을 이어 적을 수 있어요.",
         createdAt: todayMinutesAgo(1),
         lastViewedAt: todayMinutesAgo(1),
         isGuide: true,
@@ -1871,7 +1871,7 @@
             <button type="button" id="btn-submit-memo" class="btn-primary composer-submit-btn" ${state.draftText.trim() ? '' : 'disabled'}>기록</button>
           </div>
           <div class="composer-foot">
-            <span class="composer-hint">${escapeHtml(formatKoreanDate(new Date()))} · 오늘의 종이 아래로 차곡차곡 이어집니다</span>
+            <span class="composer-hint">${escapeHtml(formatKoreanDate(new Date()))} · 오늘의 종이</span>
           </div>
         </section>
       </div>
@@ -2565,11 +2565,11 @@
           ${backlinks
             .map(({ memo, link }) => {
               const preview = memo.content.replace(/\s+/g, ' ').trim();
-              const badgePrefix = link.source === 'gemini' ? '✨' : '🔗';
+              const badgePrefix = link.source === 'gemini' ? 'AI 연결 · ' : '';
               return `
                 <div class="backlink-card" data-action="focus-graph-node" data-memo-id="${escapeHtml(memo.id)}">
                   <div class="backlink-top">
-                    <span class="backlink-reason ${link.source === 'gemini' ? 'is-ai' : ''}">${badgePrefix} ${escapeHtml(link.reason)}</span>
+                    <span class="backlink-reason ${link.source === 'gemini' ? 'is-ai' : ''}">${badgePrefix}${escapeHtml(link.reason)}</span>
                     <button type="button" class="jump-link-btn" data-action="jump-memo" data-memo-id="${escapeHtml(memo.id)}">종이 →</button>
                   </div>
                   <div class="backlink-preview">${escapeHtml(preview.length > 74 ? `${preview.slice(0, 74)}…` : preview)}</div>
@@ -2649,13 +2649,13 @@
     const headerHtml = `
       <section class="plain-card librarian-header">
         <div class="librarian-top">
-          <h2 class="sys-title" style="margin:0;">AI 사서의 메모 서가</h2>
+          <h2 class="sys-title" style="margin:0;">생각 서가</h2>
           <button type="button" class="btn-primary" style="padding:6px 12px; font-size:12px;" data-action="run-librarian" ${state.isClustering ? 'disabled' : ''}>
-            ${state.isClustering ? '정리 중...' : '✨ AI 심화 정리'}
+            ${state.isClustering ? '정리 중...' : 'AI 심화 정리'}
           </button>
         </div>
         <div class="sys-label">
-          별도로 태그를 달지 않아도 비슷한 생각끼리 자동으로 연결됩니다. 그래프를 드래그·확대하고 노드를 눌러 이어진 생각을 탐험해 보세요.
+          적은 기록을 자동으로 연결하고 주제별로 묶어 둡니다.
         </div>
         <div class="segmented">
           <button type="button" class="seg-btn ${isGraphMode ? 'active' : ''}" data-action="set-lib-mode" data-mode="graph">생각 그래프</button>
@@ -2778,7 +2778,7 @@
       <div class="memory-modal-backdrop" data-action="close-memory-popup-backdrop">
         <section class="paper-surface memory-modal-card" role="dialog" aria-modal="true" aria-label="잠든 기록 꺼내보기">
           <div class="memory-modal-eyebrow">
-            <span class="memory-modal-kicker">🕰️ ${ageDays}일 전의 생각</span>
+            <span class="memory-modal-kicker">${ageDays}일 전의 생각</span>
             <span class="tag-badge">${escapeHtml(memo.internalCategory)}</span>
           </div>
           <div class="sys-label">${escapeHtml(formatKoreanDate(memo.createdAt, true))}</div>
@@ -2789,7 +2789,7 @@
             <div>
               ${
                 reflections.length > 1
-                  ? `<button type="button" class="btn-secondary" data-action="rotate-memory-popup">다른 기록 ↻</button>`
+                  ? `<button type="button" class="btn-secondary" data-action="rotate-memory-popup">다른 기록</button>`
                   : ''
               }
             </div>
@@ -2828,8 +2828,8 @@
       ? `
         <section class="plain-card memory-banner-card">
           <div class="memory-banner-text">
-            <div class="memory-banner-title">🕰️ 7일 넘게 잠든 생각 ${reflections.length}개</div>
-            <div class="memory-banner-sub">오래전에 남긴 단상·성찰·일기를 가끔 꺼내 볼 수 있어요.</div>
+            <div class="memory-banner-title">7일 넘게 잠든 생각 ${reflections.length}개</div>
+            <div class="memory-banner-sub">오래전에 남긴 단상·성찰·일기를 꺼내 볼 수 있어요.</div>
           </div>
           <button type="button" class="btn-secondary" style="white-space:nowrap;" data-action="open-memory-popup">꺼내보기</button>
         </section>
@@ -2841,14 +2841,14 @@
         ${reflectionBannerHtml}
         <section class="plain-card empty-card">
           <div class="empty-title">남은 할 일이 없어요</div>
-          <div class="empty-sub">미완료 할 일이 생기면 여기에 모이고, 7일 넘게 다시 열어보지 않은 단상이나 일기는 가끔 팝업으로 꺼내 드려요.</div>
+          <div class="empty-sub">미완료 할 일이 생기면 여기에 모이고,<br/>7일 넘게 다시 열어보지 않은 단상이나 일기는<br/>가끔 팝업으로 꺼내 드려요.</div>
         </section>
       `;
     }
 
     return `
       ${reflectionBannerHtml}
-            <div class="status-banner">아직 완료하지 않은 할 일 ${pendingCount}개를 모았어요.<br/>여기서 바로 체크해 해결해 보세요.</div>
+      <div class="status-banner">아직 완료하지 않은 할 일 ${pendingCount}개를 모았어요.<br/>여기서 바로 체크해 해결해 보세요.</div>
       ${pendingMemos
         .map((memo) => {
           const pendingItems = memo.checklistItems.filter((item) => !item.isCompleted);
@@ -2901,7 +2901,7 @@
             <span id="lbl-sys-size" class="sys-label">${state.settings.systemFontSize}pt</span>
           </div>
           <select id="sel-sys-font" class="settings-select">${fontOptsHtml(state.settings.systemFontId)}</select>
-                    <input id="rng-sys-size" class="range-slider" type="range" min="11" max="20" step="1" value="${state.settings.systemFontSize}" />
+          <input id="rng-sys-size" class="range-slider" type="range" min="11" max="20" step="1" value="${state.settings.systemFontSize}" />
         </div>
 
         <div class="entry-divider"></div>
@@ -2961,7 +2961,7 @@
           • <strong>홈 화면 앱으로 쓰기</strong>: Safari 하단 공유 버튼 → <em>홈 화면에 추가</em><br/>
           • <strong>잠금 화면 바로 쓰기 (추후 제공 예정)</strong>: 단축어 앱의 <em>URL 열기</em>는 일반 Safari로 열려 홈 화면 앱의 기록과 연동되지 않습니다. 홈 화면 앱과 연동되는 빠른 쓰기 기능은 추후 업데이트로 제공될 예정입니다.
         </div>
-                        <div class="sys-label" style="opacity:0.65; text-align:right;">오늘 한 장 · v30</div>
+        <div class="sys-label" style="opacity:0.65; text-align:right;">오늘 한 장 · v31</div>
       </section>
     `;
   }
@@ -3062,7 +3062,6 @@
             updateScrollTopButton();
           }, 180);
         });
-
         comp.addEventListener('input', (e) => {
           state.draftText = e.target.value;
           if (submitBtn) submitBtn.disabled = !state.draftText.trim();
