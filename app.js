@@ -214,7 +214,7 @@
     cleanLeadingMarker(raw) {
       let s = raw.trim();
       for (const prefix of ['- [ ]', '[ ]', '☐', '□', '- ', '• ', '* ']) {
-        if (s.startsWith(prefix)) {
+                    if (s.startsWith(prefix)) {
           s = s.slice(prefix.length).trim();
         }
       }
@@ -375,7 +375,7 @@
 
   function extractJsonObject(text) {
     let s = String(text || '').trim();
-    if (s.startsWith('```')) {
+        if (s.startsWith('```')) {
       s = s.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
     }
     const start = s.indexOf('{');
@@ -2186,8 +2186,8 @@
         ctx.moveTo(pa.x, pa.y);
         ctx.lineTo(pb.x, pb.y);
         if (isConnected) {
-          ctx.strokeStyle = e.source === 'gemini' ? 'rgba(229, 169, 60, 0.92)' : 'rgba(217, 93, 57, 0.85)';
-          ctx.lineWidth = 1.9;
+          ctx.strokeStyle = e.source === 'gemini' ? 'rgba(96, 165, 250, 0.92)' : 'rgba(255, 255, 255, 0.78)';
+          ctx.lineWidth = 1.8;
           activeEdgeLabels.push({
             x: (pa.x + pb.x) / 2,
             y: (pa.y + pb.y) / 2,
@@ -2235,13 +2235,13 @@
         if (isSel) {
           ctx.beginPath();
           ctx.arc(p.x, p.y, r + 6, 0, Math.PI * 2);
-          ctx.fillStyle = 'rgba(217, 93, 57, 0.28)';
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.2)';
           ctx.fill();
         }
 
         ctx.beginPath();
         ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
-        ctx.fillStyle = isSel ? '#D95D39' : n.color;
+        ctx.fillStyle = isSel ? '#FFFFFF' : n.color;
         ctx.globalAlpha = isNear ? 1 : 0.26;
         ctx.fill();
 
@@ -2961,7 +2961,7 @@
           • <strong>홈 화면 앱으로 쓰기</strong>: Safari 하단 공유 버튼 → <em>홈 화면에 추가</em><br/>
           • <strong>잠금 화면 바로 쓰기 (추후 제공 예정)</strong>: 단축어 앱의 <em>URL 열기</em>는 일반 Safari로 열려 홈 화면 앱의 기록과 연동되지 않습니다. 홈 화면 앱과 연동되는 빠른 쓰기 기능은 추후 업데이트로 제공될 예정입니다.
         </div>
-        <div class="sys-label" style="opacity:0.65; text-align:right;">오늘 한 장 · v31</div>
+        <div class="sys-label" style="opacity:0.65; text-align:right;">오늘 한 장 · v32</div>
       </section>
     `;
   }
@@ -3062,6 +3062,7 @@
             updateScrollTopButton();
           }, 180);
         });
+
         comp.addEventListener('input', (e) => {
           state.draftText = e.target.value;
           if (submitBtn) submitBtn.disabled = !state.draftText.trim();
