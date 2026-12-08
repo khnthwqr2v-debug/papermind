@@ -1484,6 +1484,23 @@ body.is-composing .scroll-top-row {
   color: var(--ink-sub);
 }
 
+.dormant-item-card {
+  gap: 10px;
+}
+
+.dormant-item-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.dormant-checklist-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
 .memory-modal-backdrop {
   position: fixed;
   inset: 0;
