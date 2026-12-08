@@ -66,7 +66,16 @@
     }
   ];
 
+  const THEME_OPTIONS = [
+    { id: 'classic-paper', label: '종이 카드', desc: '기존 따뜻한 카드', bg: '#F9F6F0', accent: '#D95D39', metaColor: '#F9F6F0', graphHighlight: '#D95D39' },
+    { id: 'warm-flat', label: '따뜻한 백지', desc: '기존 색감 · 풀스크린', bg: '#F9F6F0', accent: '#D95D39', metaColor: '#F9F6F0', graphHighlight: '#D95D39' },
+    { id: 'mono-ink', label: '모노크롬', desc: '순백 · 먹색 잉크', bg: '#FFFFFF', accent: '#18181B', metaColor: '#FFFFFF', graphHighlight: '#FFFFFF' },
+    { id: 'cobalt-white', label: '딥 블루', desc: '순백 · 코발트 포인트', bg: '#FFFFFF', accent: '#1D4ED8', metaColor: '#FFFFFF', graphHighlight: '#3B82F6' },
+    { id: 'mustard-white', label: '머스타드', desc: '순백 · 머스타드 포인트', bg: '#FFFFFF', accent: '#C88A00', metaColor: '#FFFFFF', graphHighlight: '#EAB308' }
+  ];
+
   const DEFAULT_SETTINGS = {
+    themeId: 'mono-ink',
     systemFontId: 'system-sans',
     systemFontSize: 14,
     writingFontId: 'system-sans',
@@ -214,7 +223,7 @@
     cleanLeadingMarker(raw) {
       let s = raw.trim();
       for (const prefix of ['- [ ]', '[ ]', '☐', '□', '- ', '• ', '* ']) {
-                    if (s.startsWith(prefix)) {
+        if (s.startsWith(prefix)) {
           s = s.slice(prefix.length).trim();
         }
       }
@@ -375,7 +384,7 @@
 
   function extractJsonObject(text) {
     let s = String(text || '').trim();
-        if (s.startsWith('```')) {
+    if (s.startsWith('```')) {
       s = s.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
     }
     const start = s.indexOf('{');
@@ -746,6 +755,11 @@
     const root = document.documentElement;
     const sysFont = FONT_OPTIONS.find((f) => f.id === state.settings.systemFontId) || FONT_OPTIONS[0];
     const writeFont = FONT_OPTIONS.find((f) => f.id === state.settings.writingFontId) || FONT_OPTIONS[0];
+    const theme = THEME_OPTIONS.find((t) => t.id === state.settings.themeId) || THEME_OPTIONS[2];
+
+    root.dataset.theme = theme.id;
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) metaTheme.setAttribute('content', theme.metaColor);
 
     root.style.setProperty('--sys-font', sysFont.stack);
     root.style.setProperty('--sys-size', `${state.settings.systemFontSize}px`);
@@ -2232,6 +2246,7 @@
         const isNear = !selectedId || neighborIds.has(n.id);
         const r = Math.max(5.5, n.radius * Math.min(1.25, Math.max(0.8, cam.scale)));
 
+        const activeTheme = THEME_OPTIONS.find((t) => t.id === state.settings.themeId) || THEME_OPTIONS[2];
         if (isSel) {
           ctx.beginPath();
           ctx.arc(p.x, p.y, r + 6, 0, Math.PI * 2);
@@ -2241,7 +2256,7 @@
 
         ctx.beginPath();
         ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
-        ctx.fillStyle = isSel ? '#FFFFFF' : n.color;
+        ctx.fillStyle = isSel ? activeTheme.graphHighlight : n.color;
         ctx.globalAlpha = isNear ? 1 : 0.26;
         ctx.fill();
 
@@ -2878,7 +2893,7 @@
         })
         .join('')}
     `;
-  }
+        }
 
   function renderSettingsView() {
     const fontOptsHtml = (selectedId) =>
@@ -2886,10 +2901,30 @@
         (f) => `<option value="${escapeHtml(f.id)}" ${f.id === selectedId ? 'selected' : ''}>${escapeHtml(f.label)}</option>`
       ).join('');
 
+    const themeGridHtml = THEME_OPTIONS.map((t) => {
+      const active = (state.settings.themeId || 'mono-ink') === t.id;
+      return `
+        <button type="button" class="theme-option-btn ${active ? 'active' : ''}" data-action="select-theme" data-theme-id="${escapeHtml(t.id)}">
+          <span class="theme-swatch" style="background:${t.bg};">
+            <span class="theme-swatch-dot" style="background:${t.accent};"></span>
+          </span>
+          <span class="theme-option-text">
+            <span class="theme-option-name">${escapeHtml(t.label)}</span>
+            <span class="theme-option-desc">${escapeHtml(t.desc)}</span>
+          </span>
+        </button>
+      `;
+    }).join('');
+
     return `
       <section class="paper-surface sheet-card">
         <div class="sys-label" style="font-weight:700;">오늘의 종이 · ${escapeHtml(formatKoreanDate(new Date()))}</div>
         <div class="writing-text">오늘 적은 생각: 아무렇게나 적어도 AI 사서가 깔끔하게 정리해 줘서 마음이 편하다.</div>
+      </section>
+
+      <section class="plain-card settings-group">
+        <h2 class="sys-title" style="margin:0;">테마</h2>
+        <div class="theme-grid">${themeGridHtml}</div>
       </section>
 
       <section class="plain-card settings-group">
@@ -2961,7 +2996,7 @@
           • <strong>홈 화면 앱으로 쓰기</strong>: Safari 하단 공유 버튼 → <em>홈 화면에 추가</em><br/>
           • <strong>잠금 화면 바로 쓰기 (추후 제공 예정)</strong>: 단축어 앱의 <em>URL 열기</em>는 일반 Safari로 열려 홈 화면 앱의 기록과 연동되지 않습니다. 홈 화면 앱과 연동되는 빠른 쓰기 기능은 추후 업데이트로 제공될 예정입니다.
         </div>
-        <div class="sys-label" style="opacity:0.65; text-align:right;">오늘 한 장 · v32</div>
+        <div class="sys-label" style="opacity:0.65; text-align:right;">오늘 한 장 · v33</div>
       </section>
     `;
   }
@@ -3486,8 +3521,22 @@
           markMemoReviewed(memoId);
           break;
         }
+        case 'select-theme': {
+          const nextTheme = target.dataset.themeId;
+          if (nextTheme && THEME_OPTIONS.some((t) => t.id === nextTheme)) {
+            state.settings.themeId = nextTheme;
+            saveSettings();
+            render();
+            const chosen = THEME_OPTIONS.find((t) => t.id === nextTheme);
+            showToast(`'${chosen.label}' 테마를 적용했어요.`);
+          }
+          break;
+        }
         case 'reset-fonts': {
-          state.settings = { ...DEFAULT_SETTINGS };
+          state.settings = {
+            ...DEFAULT_SETTINGS,
+            themeId: state.settings.themeId || DEFAULT_SETTINGS.themeId
+          };
           saveSettings();
           render();
           showToast('글꼴 설정을 기본값으로 되돌렸어요.');
@@ -3594,6 +3643,7 @@
 
   function copySettingsShareLink() {
     const url = new URL(window.location.href.split('?')[0]);
+    url.searchParams.set('tm', state.settings.themeId || DEFAULT_SETTINGS.themeId);
     url.searchParams.set('sf', state.settings.systemFontId);
     url.searchParams.set('ss', String(state.settings.systemFontSize));
     url.searchParams.set('wf', state.settings.writingFontId);
@@ -3615,11 +3665,17 @@
 
     const params = new URLSearchParams(window.location.search);
     let appliedSharedSettings = false;
+    const tm = params.get('tm');
     const sf = params.get('sf');
     const ss = Number(params.get('ss'));
     const wf = params.get('wf');
     const ws = Number(params.get('ws'));
     const gm = params.get('gm');
+
+    if (tm && THEME_OPTIONS.some((t) => t.id === tm)) {
+      state.settings.themeId = tm;
+      appliedSharedSettings = true;
+    }
 
     if (sf && FONT_OPTIONS.some((f) => f.id === sf)) {
       state.settings.systemFontId = sf;
