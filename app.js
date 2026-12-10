@@ -625,6 +625,8 @@
 
   // MARK: - App State
 
+  const MAX_PHOTOS_PER_MEMO = 9;
+
   const state = {
     activeTab: 'today',
     draftText: '',
@@ -632,7 +634,11 @@
     draftPhotos: [],
     draftLinks: [],
     attachMenuOpen: false,
+    editAttachMenuOpen: false,
+    photoPickTarget: 'composer',
     lightboxPhotoId: null,
+    lightboxPhotoIds: [],
+    lightboxIndex: 0,
     memos: [],
     ignoredTodoPhrases: [],
     settings: { ...DEFAULT_SETTINGS },
@@ -1464,11 +1470,13 @@
   }
 
   function updateMemo(memoId, newText) {
-    const cleaned = KoreanSpellHelper.quickFix(newText);
-    if (!cleaned) return;
-
     const memo = state.memos.find((m) => m.id === memoId);
     if (!memo) return;
+
+    const cleaned = KoreanSpellHelper.quickFix(newText);
+    const hasAttachments = (memo.photos && memo.photos.length > 0) || (memo.links && memo.links.length > 0);
+    if (!cleaned && !hasAttachments) return;
+    state.editAttachMenuOpen = false;
 
     const ignoredSet = new Set(state.ignoredTodoPhrases);
     const prevMap = new Map(memo.checklistItems.map((i) => [i.title, i.isCompleted]));
@@ -1954,6 +1962,9 @@
         state.memos = list.map(normalizeMemo);
         if (parsed.settings) {
           state.settings = { ...DEFAULT_SETTINGS, ...parsed.settings };
+          if (!GEMINI_MODELS.some((m) => m.id === state.settings.geminiModel)) {
+            state.settings.geminiModel = DEFAULT_SETTINGS.geminiModel;
+          }
           saveSettings();
         }
         saveMemos();
@@ -2128,10 +2139,36 @@
             `
             : '';
 
+          const editAttachMenuHtml = state.editAttachMenuOpen
+            ? `
+              <div class="composer-attach-menu edit-attach-menu" role="menu">
+                <button type="button" class="composer-attach-item" data-action="pick-edit-memo-photo" data-memo-id="${escapeHtml(entry.id)}" role="menuitem">
+                  <svg class="attach-item-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.5"/><path d="M21 16l-5-5L5 19"/></svg>
+                  <span>사진 추가</span>
+                </button>
+                <button type="button" class="composer-attach-item" data-action="add-edit-memo-link" data-memo-id="${escapeHtml(entry.id)}" role="menuitem">
+                  <svg class="attach-item-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.07 0l2.12-2.12a5 5 0 0 0-7.07-7.07L10.9 5"/><path d="M14 11a5 5 0 0 0-7.07 0L4.81 13.1a5 5 0 0 0 7.07 7.07L13.1 19"/></svg>
+                  <span>링크 추가</span>
+                </button>
+              </div>
+            `
+            : '';
+
           return `
             ${divider}
             <div class="entry-edit-box">
-              <textarea id="inline-edit-input" class="entry-edit-textarea">${escapeHtml(state.editingText)}</textarea>
+              <div class="entry-edit-input-wrap">
+                ${editAttachMenuHtml}
+                <textarea id="inline-edit-input" class="entry-edit-textarea">${escapeHtml(state.editingText)}</textarea>
+                <button
+                  type="button"
+                  class="composer-attach-btn${state.editAttachMenuOpen ? ' is-open' : ''}"
+                  data-action="toggle-edit-attach-menu"
+                  data-memo-id="${escapeHtml(entry.id)}"
+                  aria-label="사진 또는 링크 추가"
+                  aria-expanded="${state.editAttachMenuOpen ? 'true' : 'false'}"
+                >+</button>
+              </div>
               ${editPhotosHtml}
               ${editLinksHtml}
               ${chipsHtml}
@@ -2148,15 +2185,14 @@
             </div>
           `;
         }
-        const entryPhotosHtml = (entry.photos || []).length
+        const validPhotos = (entry.photos || []).filter((p) => Boolean(PhotoStore.get(p.id)));
+        const entryPhotosHtml = validPhotos.length
           ? `
-            <div class="entry-photos-row">
-              ${entry.photos
+            <div class="entry-photos-row${validPhotos.length === 1 ? ' is-single' : ''}">
+              ${validPhotos
                 .map((p) => {
                   const src = PhotoStore.get(p.id);
-                  return src
-                    ? `<button type="button" class="entry-photo-btn" data-action="open-photo-lightbox" data-photo-id="${escapeHtml(p.id)}" aria-label="사진 크게 보기"><img src="${src}" alt="첨부 사진" class="entry-photo-thumb" loading="lazy" /></button>`
-                    : '';
+                  return `<button type="button" class="entry-photo-btn" data-action="open-photo-lightbox" data-memo-id="${escapeHtml(entry.id)}" data-photo-id="${escapeHtml(p.id)}" aria-label="사진 크게 보기"><img src="${src}" alt="첨부 사진" class="entry-photo-thumb" loading="lazy" /></button>`;
                 })
                 .join('')}
             </div>
@@ -3353,35 +3389,57 @@
     renderMemoryModal();
   }
 
-  function bindLightboxSwipe(backdrop, img, closeBtn) {
+  function closeLightbox() {
+    state.lightboxPhotoId = null;
+    state.lightboxPhotoIds = [];
+    state.lightboxIndex = 0;
+    renderPhotoLightbox();
+  }
+
+  function stepLightboxPhoto(delta) {
+    if (!state.lightboxPhotoIds || state.lightboxPhotoIds.length <= 1) return;
+    const nextIdx = state.lightboxIndex + delta;
+    if (nextIdx < 0 || nextIdx >= state.lightboxPhotoIds.length) return;
+    state.lightboxIndex = nextIdx;
+    state.lightboxPhotoId = state.lightboxPhotoIds[nextIdx];
+    renderPhotoLightbox();
+  }
+
+  function bindLightboxSwipe(backdrop, img, closeBtn, counterEl) {
     if (!backdrop || !img) return;
     let startX = 0;
     let startY = 0;
     let startTime = 0;
-    let dragging = false;
-    let locked = false;
+    let mode = ''; // 'vertical' | 'horizontal' | 'locked'
+    let currentDx = 0;
     let currentDy = 0;
+    const hasMultiple = state.lightboxPhotoIds && state.lightboxPhotoIds.length > 1;
 
     const resetVisual = () => {
-      img.style.transition = 'transform 0.24s cubic-bezier(0.22, 1, 0.36, 1)';
+      img.style.transition = 'transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease';
       img.style.transform = 'translate3d(0, 0, 0) scale(1)';
+      img.style.opacity = '1';
       backdrop.style.transition = 'background-color 0.24s ease';
       backdrop.style.backgroundColor = 'rgba(14, 14, 15, 0.86)';
       if (closeBtn) {
         closeBtn.style.transition = 'opacity 0.2s ease';
         closeBtn.style.opacity = '1';
       }
+      if (counterEl) {
+        counterEl.style.transition = 'opacity 0.2s ease';
+        counterEl.style.opacity = '1';
+      }
     };
 
     backdrop.addEventListener('touchstart', (e) => {
       if (!e.touches || e.touches.length !== 1) return;
-      if (e.target && e.target.closest('.photo-lightbox-close')) return;
+      if (e.target && (e.target.closest('.photo-lightbox-close') || e.target.closest('.photo-lightbox-nav'))) return;
       const t = e.touches[0];
       startX = t.clientX;
       startY = t.clientY;
       startTime = Date.now();
-      dragging = false;
-      locked = false;
+      mode = '';
+      currentDx = 0;
       currentDy = 0;
       delete backdrop.dataset.justDragged;
     }, { passive: true });
@@ -3392,58 +3450,89 @@
       const dx = t.clientX - startX;
       const dy = t.clientY - startY;
 
-      if (!locked && !dragging) {
+      if (!mode) {
         if (Math.abs(dy) > 6 || Math.abs(dx) > 6) {
-          if (dy > 0 && Math.abs(dy) > Math.abs(dx)) {
-            dragging = true;
+          if (Math.abs(dy) >= Math.abs(dx)) {
+            mode = dy > 0 ? 'vertical' : 'locked';
           } else {
-            locked = true;
+            mode = hasMultiple ? 'horizontal' : 'locked';
           }
         }
       }
 
-      if (!dragging) return;
-      e.preventDefault();
-      currentDy = Math.max(0, dy);
-      const progress = Math.min(1, currentDy / 320);
-      const scale = Math.max(0.84, 1 - progress * 0.16);
-      const alpha = Math.max(0.12, 0.86 * (1 - progress * 0.9));
+      if (mode === 'vertical') {
+        e.preventDefault();
+        currentDy = Math.max(0, dy);
+        const progress = Math.min(1, currentDy / 320);
+        const scale = Math.max(0.84, 1 - progress * 0.16);
+        const alpha = Math.max(0.12, 0.86 * (1 - progress * 0.9));
 
-      img.style.transition = 'none';
-      img.style.transform = `translate3d(0, ${currentDy}px, 0) scale(${scale})`;
-      backdrop.style.transition = 'none';
-      backdrop.style.backgroundColor = `rgba(14, 14, 15, ${alpha.toFixed(3)})`;
-      if (closeBtn) {
-        closeBtn.style.transition = 'none';
-        closeBtn.style.opacity = String(Math.max(0, 1 - progress * 2.2));
+        img.style.transition = 'none';
+        img.style.transform = `translate3d(0, ${currentDy}px, 0) scale(${scale})`;
+        backdrop.style.transition = 'none';
+        backdrop.style.backgroundColor = `rgba(14, 14, 15, ${alpha.toFixed(3)})`;
+        const fade = String(Math.max(0, 1 - progress * 2.2));
+        if (closeBtn) {
+          closeBtn.style.transition = 'none';
+          closeBtn.style.opacity = fade;
+        }
+        if (counterEl) {
+          counterEl.style.transition = 'none';
+          counterEl.style.opacity = fade;
+        }
+      } else if (mode === 'horizontal') {
+        e.preventDefault();
+        const atStart = state.lightboxIndex <= 0 && dx > 0;
+        const atEnd = state.lightboxIndex >= state.lightboxPhotoIds.length - 1 && dx < 0;
+        currentDx = (atStart || atEnd) ? dx * 0.28 : dx;
+        img.style.transition = 'none';
+        img.style.transform = `translate3d(${currentDx}px, 0, 0)`;
       }
     }, { passive: false });
 
     const finishSwipe = () => {
-      if (!dragging) return;
-      dragging = false;
+      if (mode !== 'vertical' && mode !== 'horizontal') return;
+      const activeMode = mode;
+      mode = '';
       const dt = Math.max(1, Date.now() - startTime);
-      const velocity = currentDy / dt;
-      const shouldClose = currentDy >= 88 || (currentDy >= 32 && velocity >= 0.45);
       backdrop.dataset.justDragged = '1';
       setTimeout(() => { delete backdrop.dataset.justDragged; }, 260);
 
-      if (shouldClose) {
-        img.style.transition = 'transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease';
-        img.style.transform = 'translate3d(0, 100vh, 0) scale(0.82)';
-        img.style.opacity = '0';
-        backdrop.style.transition = 'background-color 0.2s ease';
-        backdrop.style.backgroundColor = 'rgba(14, 14, 15, 0)';
-        if (closeBtn) {
-          closeBtn.style.transition = 'opacity 0.15s ease';
-          closeBtn.style.opacity = '0';
+      if (activeMode === 'vertical') {
+        const velocity = currentDy / dt;
+        const shouldClose = currentDy >= 88 || (currentDy >= 32 && velocity >= 0.45);
+        if (shouldClose) {
+          img.style.transition = 'transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease';
+          img.style.transform = 'translate3d(0, 100vh, 0) scale(0.82)';
+          img.style.opacity = '0';
+          backdrop.style.transition = 'background-color 0.2s ease';
+          backdrop.style.backgroundColor = 'rgba(14, 14, 15, 0)';
+          if (closeBtn) {
+            closeBtn.style.transition = 'opacity 0.15s ease';
+            closeBtn.style.opacity = '0';
+          }
+          if (counterEl) {
+            counterEl.style.transition = 'opacity 0.15s ease';
+            counterEl.style.opacity = '0';
+          }
+          setTimeout(closeLightbox, 190);
+        } else {
+          resetVisual();
         }
-        setTimeout(() => {
-          state.lightboxPhotoId = null;
-          renderPhotoLightbox();
-        }, 190);
-      } else {
-        resetVisual();
+      } else if (activeMode === 'horizontal') {
+        const velocity = Math.abs(currentDx) / dt;
+        const canNext = currentDx < 0 && state.lightboxIndex < state.lightboxPhotoIds.length - 1;
+        const canPrev = currentDx > 0 && state.lightboxIndex > 0;
+        const shouldStep = Math.abs(currentDx) >= 56 || (Math.abs(currentDx) >= 24 && velocity >= 0.42);
+        if (shouldStep && (canNext || canPrev)) {
+          const dir = canNext ? -1 : 1;
+          img.style.transition = 'transform 0.15s ease-out, opacity 0.15s ease-out';
+          img.style.transform = `translate3d(${dir * 120}px, 0, 0)`;
+          img.style.opacity = '0';
+          setTimeout(() => stepLightboxPhoto(canNext ? 1 : -1), 130);
+        } else {
+          resetVisual();
+        }
       }
     };
 
@@ -3461,27 +3550,80 @@
     const src = PhotoStore.get(state.lightboxPhotoId);
     if (!src) {
       state.lightboxPhotoId = null;
+      state.lightboxPhotoIds = [];
+      state.lightboxIndex = 0;
       slot.innerHTML = '';
       return;
     }
+    const total = state.lightboxPhotoIds.length;
+    const hasMulti = total > 1;
+    const canPrev = hasMulti && state.lightboxIndex > 0;
+    const canNext = hasMulti && state.lightboxIndex < total - 1;
+    const counterHtml = hasMulti
+      ? `<div class="photo-lightbox-counter" aria-live="polite">${state.lightboxIndex + 1} / ${total}</div>`
+      : '';
+    const prevBtnHtml = canPrev
+      ? `<button type="button" class="photo-lightbox-nav is-prev" data-action="lightbox-prev" aria-label="이전 사진">‹</button>`
+      : '';
+    const nextBtnHtml = canNext
+      ? `<button type="button" class="photo-lightbox-nav is-next" data-action="lightbox-next" aria-label="다음 사진">›</button>`
+      : '';
+
     slot.innerHTML = `
       <div class="photo-lightbox-backdrop" data-action="close-photo-lightbox" role="dialog" aria-modal="true" aria-label="사진 크게 보기">
+        ${counterHtml}
         <button type="button" class="photo-lightbox-close" data-action="close-photo-lightbox" aria-label="닫기">×</button>
+        ${prevBtnHtml}
         <img src="${src}" alt="첨부 사진 원본" class="photo-lightbox-img" draggable="false" />
+        ${nextBtnHtml}
       </div>
     `;
     const backdrop = slot.querySelector('.photo-lightbox-backdrop');
     const img = slot.querySelector('.photo-lightbox-img');
     const closeBtn = slot.querySelector('.photo-lightbox-close');
-    bindLightboxSwipe(backdrop, img, closeBtn);
+    const counterEl = slot.querySelector('.photo-lightbox-counter');
+    bindLightboxSwipe(backdrop, img, closeBtn, counterEl);
   }
 
   async function handlePhotoFilesSelected(fileList) {
     const files = Array.from(fileList || []).filter((f) => f && f.type && f.type.startsWith('image/'));
     if (files.length === 0) return;
-    const remaining = Math.max(0, 4 - state.draftPhotos.length);
+
+    const isEditMode = state.photoPickTarget === 'edit' && Boolean(state.editingMemoID);
+    state.photoPickTarget = 'composer';
+
+    if (isEditMode) {
+      const memo = state.memos.find((m) => m.id === state.editingMemoID);
+      if (!memo) return;
+      if (!Array.isArray(memo.photos)) memo.photos = [];
+      const remaining = Math.max(0, MAX_PHOTOS_PER_MEMO - memo.photos.length);
+      if (remaining === 0) {
+        showToast(`한 기록당 사진은 최대 ${MAX_PHOTOS_PER_MEMO}장까지 첨부할 수 있어요.`);
+        return;
+      }
+      const toProcess = files.slice(0, remaining);
+      for (const file of toProcess) {
+        try {
+          const dataUrl = await PhotoStore.compressFile(file);
+          const id = generateId();
+          await PhotoStore.put(id, dataUrl);
+          memo.photos.push({ id });
+        } catch {
+          showToast('일부 사진을 불러오지 못했어요.');
+        }
+      }
+      state.editAttachMenuOpen = false;
+      saveMemos();
+      render();
+      if (files.length > remaining) {
+        showToast(`최대 ${MAX_PHOTOS_PER_MEMO}장까지만 첨부했어요.`);
+      }
+      return;
+    }
+
+    const remaining = Math.max(0, MAX_PHOTOS_PER_MEMO - state.draftPhotos.length);
     if (remaining === 0) {
-      showToast('한 기록당 사진은 최대 4장까지 첨부할 수 있어요.');
+      showToast(`한 기록당 사진은 최대 ${MAX_PHOTOS_PER_MEMO}장까지 첨부할 수 있어요.`);
       return;
     }
     const toProcess = files.slice(0, remaining);
@@ -3498,7 +3640,7 @@
     state.attachMenuOpen = false;
     render();
     if (files.length > remaining) {
-      showToast('최대 4장까지만 첨부했어요.');
+      showToast(`최대 ${MAX_PHOTOS_PER_MEMO}장까지만 첨부했어요.`);
     }
   }
 
@@ -3749,7 +3891,7 @@
           • <strong>홈 화면 앱으로 쓰기</strong>: Safari 하단 공유 버튼 → <em>홈 화면에 추가</em><br/>
           • <strong>잠금 화면 바로 쓰기 (추후 제공 예정)</strong>: 단축어 앱의 <em>URL 열기</em>는 일반 Safari로 열려 홈 화면 앱의 기록과 연동되지 않습니다. 홈 화면 앱과 연동되는 빠른 쓰기 기능은 추후 업데이트로 제공될 예정입니다.
         </div>
-        <div class="sys-label" style="opacity:0.65; text-align:right;">오늘 한 장 · v50</div>
+        <div class="sys-label" style="opacity:0.65; text-align:right;">오늘 한 장 · v51</div>
       </section>
     `;
   }
@@ -4096,11 +4238,12 @@
     document.getElementById('app-shell').addEventListener('click', (e) => {
       if (Date.now() < suppressNextTapUntil) return;
       if (
-        state.attachMenuOpen &&
+        (state.attachMenuOpen || state.editAttachMenuOpen) &&
         !e.target.closest('.composer-attach-menu') &&
         !e.target.closest('.composer-attach-btn')
       ) {
         state.attachMenuOpen = false;
+        state.editAttachMenuOpen = false;
         render();
       }
       const target = e.target.closest('[data-action]');
@@ -4116,13 +4259,54 @@
         }
         case 'toggle-attach-menu': {
           state.attachMenuOpen = !state.attachMenuOpen;
+          state.editAttachMenuOpen = false;
+          render();
+          break;
+        }
+        case 'toggle-edit-attach-menu': {
+          state.editAttachMenuOpen = !state.editAttachMenuOpen;
+          state.attachMenuOpen = false;
           render();
           break;
         }
         case 'pick-memo-photo': {
           state.attachMenuOpen = false;
+          state.photoPickTarget = 'composer';
           render();
           document.getElementById('memo-photo-input')?.click();
+          break;
+        }
+        case 'pick-edit-memo-photo': {
+          state.editAttachMenuOpen = false;
+          state.photoPickTarget = 'edit';
+          render();
+          document.getElementById('memo-photo-input')?.click();
+          break;
+        }
+        case 'add-edit-memo-link': {
+          state.editAttachMenuOpen = false;
+          const memo = state.memos.find((m) => m.id === (memoId || state.editingMemoID));
+          if (!memo) {
+            render();
+            break;
+          }
+          if (!Array.isArray(memo.links)) memo.links = [];
+          if (memo.links.length >= 4) {
+            render();
+            showToast('한 기록당 링크는 최대 4개까지 추가할 수 있어요.');
+            break;
+          }
+          const rawUrl = prompt('첨부할 링크 주소를 입력하세요 (예: https://...)');
+          if (rawUrl && rawUrl.trim()) {
+            const parsed = normalizeLinkInput(rawUrl);
+            if (!parsed) {
+              showToast('올바른 링크 주소를 입력해 주세요.');
+            } else {
+              memo.links.push(parsed);
+              saveMemos();
+            }
+          }
+          render();
           break;
         }
         case 'add-draft-link': {
@@ -4179,16 +4363,30 @@
         case 'open-photo-lightbox': {
           const pid = target.dataset.photoId;
           if (pid && PhotoStore.get(pid)) {
-            state.lightboxPhotoId = pid;
+            const memo = state.memos.find((m) => m.id === memoId);
+            const ids = memo && Array.isArray(memo.photos)
+              ? memo.photos.map((p) => p.id).filter((id) => Boolean(PhotoStore.get(id)))
+              : [pid];
+            const idx = Math.max(0, ids.indexOf(pid));
+            state.lightboxPhotoIds = ids.length ? ids : [pid];
+            state.lightboxIndex = idx;
+            state.lightboxPhotoId = state.lightboxPhotoIds[idx];
             renderPhotoLightbox();
           }
+          break;
+        }
+        case 'lightbox-prev': {
+          stepLightboxPhoto(-1);
+          break;
+        }
+        case 'lightbox-next': {
+          stepLightboxPhoto(1);
           break;
         }
         case 'close-photo-lightbox': {
           const lbBackdrop = document.querySelector('.photo-lightbox-backdrop');
           if (lbBackdrop && lbBackdrop.dataset.justDragged === '1') break;
-          state.lightboxPhotoId = null;
-          renderPhotoLightbox();
+          closeLightbox();
           break;
         }
         case 'open-external-link': {
@@ -4224,6 +4422,7 @@
           if (memo) {
             state.editingMemoID = memo.id;
             state.editingText = memo.content;
+            state.editAttachMenuOpen = false;
             render();
           }
           break;
@@ -4285,6 +4484,7 @@
         case 'cancel-edit': {
           state.editingMemoID = null;
           state.editingText = '';
+          state.editAttachMenuOpen = false;
           render();
           break;
         }
