@@ -3396,27 +3396,17 @@
     renderPhotoLightbox();
   }
 
-  function getLightboxViewportWidth() {
-    const backdrop = document.querySelector('.photo-lightbox-backdrop');
-    return (backdrop && backdrop.clientWidth) || window.innerWidth || 390;
+  function getLightboxViewport() {
+    return document.querySelector('.photo-lightbox-viewport');
   }
 
-  function syncLightboxControls(animated = true) {
+  function updateLightboxCounterAndNav() {
     const slot = document.getElementById('photo-lightbox-slot');
     if (!slot) return;
-    const track = slot.querySelector('.photo-lightbox-track');
     const counterEl = slot.querySelector('.photo-lightbox-counter');
     const prevBtn = slot.querySelector('.photo-lightbox-nav.is-prev');
     const nextBtn = slot.querySelector('.photo-lightbox-nav.is-next');
     const total = state.lightboxPhotoIds.length;
-
-    if (track) {
-      const vw = getLightboxViewportWidth();
-      track.style.transition = animated
-        ? 'transform 0.26s cubic-bezier(0.2, 0.9, 0.2, 1)'
-        : 'none';
-      track.style.transform = `translate3d(${-state.lightboxIndex * vw}px, 0, 0)`;
-    }
     if (counterEl) {
       counterEl.textContent = `${state.lightboxIndex + 1} / ${total}`;
     }
@@ -3428,6 +3418,20 @@
     }
   }
 
+  function syncLightboxControls(animated = true) {
+    const viewport = getLightboxViewport();
+    if (viewport) {
+      const vw = viewport.clientWidth || window.innerWidth || 390;
+      const targetLeft = state.lightboxIndex * vw;
+      if (animated && typeof viewport.scrollTo === 'function') {
+        viewport.scrollTo({ left: targetLeft, behavior: 'smooth' });
+      } else {
+        viewport.scrollLeft = targetLeft;
+      }
+    }
+    updateLightboxCounterAndNav();
+  }
+
   function stepLightboxPhoto(delta) {
     if (!state.lightboxPhotoIds || state.lightboxPhotoIds.length <= 1) return;
     const nextIdx = state.lightboxIndex + delta;
@@ -3437,40 +3441,53 @@
     syncLightboxControls(true);
   }
 
-  function bindLightboxSwipe(backdrop, track, closeBtn, counterEl) {
-    if (!backdrop || !track) return;
+  function bindLightboxSwipe(backdrop, viewport, closeBtn, counterEl) {
+    if (!backdrop || !viewport) return;
     let startX = 0;
     let startY = 0;
     let startTime = 0;
-    let cachedVw = 390;
-    let mode = ''; // 'vertical' | 'horizontal' | 'locked'
-    let currentDx = 0;
+    let mode = ''; // 'vertical' | 'locked'
     let currentDy = 0;
     let activeImg = null;
     let rafId = 0;
-    const hasMultiple = state.lightboxPhotoIds && state.lightboxPhotoIds.length > 1;
+    let scrollRafId = 0;
 
     const getActiveImg = () => {
-      const slides = track.querySelectorAll('.photo-lightbox-slide');
+      const slides = viewport.querySelectorAll('.photo-lightbox-slide');
       const slide = slides[state.lightboxIndex];
       return slide ? slide.querySelector('.photo-lightbox-img') : null;
     };
 
-    const flushFrame = () => {
+    // Sync active index passively from native 120Hz horizontal scroll-snap
+    viewport.addEventListener('scroll', () => {
+      if (scrollRafId) return;
+      scrollRafId = requestAnimationFrame(() => {
+        scrollRafId = 0;
+        const vw = viewport.clientWidth || window.innerWidth || 390;
+        if (vw <= 0) return;
+        const idx = Math.max(
+          0,
+          Math.min(state.lightboxPhotoIds.length - 1, Math.round(viewport.scrollLeft / vw))
+        );
+        if (idx !== state.lightboxIndex) {
+          state.lightboxIndex = idx;
+          state.lightboxPhotoId = state.lightboxPhotoIds[idx];
+          updateLightboxCounterAndNav();
+        }
+      });
+    }, { passive: true });
+
+    const flushVerticalFrame = () => {
       rafId = 0;
-      if (mode === 'horizontal') {
-        const offsetPx = -state.lightboxIndex * cachedVw + currentDx;
-        track.style.transform = `translate3d(${offsetPx}px, 0, 0)`;
-      } else if (mode === 'vertical' && activeImg) {
-        const progress = Math.min(1, currentDy / 320);
-        const scale = Math.max(0.84, 1 - progress * 0.16);
-        const alpha = Math.max(0.12, 0.9 * (1 - progress * 0.9));
-        activeImg.style.transform = `translate3d(0, ${currentDy}px, 0) scale(${scale})`;
-        backdrop.style.backgroundColor = `rgba(14, 14, 15, ${alpha.toFixed(3)})`;
-        const fade = String(Math.max(0, 1 - progress * 2.2));
-        if (closeBtn) closeBtn.style.opacity = fade;
-        if (counterEl) counterEl.style.opacity = fade;
-      }
+      if (mode !== 'vertical' || !activeImg) return;
+      const progress = Math.min(1, currentDy / 320);
+      const scale = Math.max(0.84, 1 - progress * 0.16);
+      const alpha = Math.max(0.12, 0.9 * (1 - progress * 0.9));
+      activeImg.style.transform = `translate3d(0, ${currentDy}px, 0) scale(${scale})`;
+      backdrop.style.backgroundColor = `rgba(14, 14, 15, ${alpha.toFixed(3)})`;
+      const fade = String(Math.max(0, 1 - progress * 2.2));
+      if (closeBtn) closeBtn.style.opacity = fade;
+      if (counterEl) counterEl.style.opacity = fade;
     };
 
     const resetVertical = () => {
@@ -3491,6 +3508,7 @@
       }
     };
 
+    // Only intercept clear downward vertical drags; horizontal gestures stay 100% native scroll-snap
     backdrop.addEventListener('touchstart', (e) => {
       if (!e.touches || e.touches.length !== 1) return;
       if (e.target && (e.target.closest('.photo-lightbox-close') || e.target.closest('.photo-lightbox-nav'))) return;
@@ -3498,9 +3516,7 @@
       startX = t.clientX;
       startY = t.clientY;
       startTime = Date.now();
-      cachedVw = backdrop.clientWidth || window.innerWidth || 390;
       mode = '';
-      currentDx = 0;
       currentDy = 0;
       activeImg = getActiveImg();
       delete backdrop.dataset.justDragged;
@@ -3513,20 +3529,17 @@
       const dy = t.clientY - startY;
 
       if (!mode) {
-        if (Math.abs(dy) > 6 || Math.abs(dx) > 6) {
-          if (Math.abs(dy) >= Math.abs(dx)) {
-            mode = dy > 0 ? 'vertical' : 'locked';
-            if (mode === 'vertical' && activeImg) {
+        if (Math.abs(dy) > 8 || Math.abs(dx) > 8) {
+          if (dy > 0 && Math.abs(dy) > Math.abs(dx) * 1.2) {
+            mode = 'vertical';
+            if (activeImg) {
               activeImg.style.transition = 'none';
               backdrop.style.transition = 'none';
               if (closeBtn) closeBtn.style.transition = 'none';
               if (counterEl) counterEl.style.transition = 'none';
             }
           } else {
-            mode = hasMultiple ? 'horizontal' : 'locked';
-            if (mode === 'horizontal') {
-              track.style.transition = 'none';
-            }
+            mode = 'locked';
           }
         }
       }
@@ -3534,13 +3547,7 @@
       if (mode === 'vertical' && activeImg) {
         e.preventDefault();
         currentDy = Math.max(0, dy);
-        if (!rafId) rafId = requestAnimationFrame(flushFrame);
-      } else if (mode === 'horizontal') {
-        e.preventDefault();
-        const atStart = state.lightboxIndex <= 0 && dx > 0;
-        const atEnd = state.lightboxIndex >= state.lightboxPhotoIds.length - 1 && dx < 0;
-        currentDx = (atStart || atEnd) ? dx * 0.28 : dx;
-        if (!rafId) rafId = requestAnimationFrame(flushFrame);
+        if (!rafId) rafId = requestAnimationFrame(flushVerticalFrame);
       }
     }, { passive: false });
 
@@ -3549,44 +3556,31 @@
         cancelAnimationFrame(rafId);
         rafId = 0;
       }
-      if (mode !== 'vertical' && mode !== 'horizontal') return;
-      const activeMode = mode;
+      if (mode !== 'vertical') return;
       mode = '';
       const dt = Math.max(1, Date.now() - startTime);
       backdrop.dataset.justDragged = '1';
       setTimeout(() => { delete backdrop.dataset.justDragged; }, 260);
 
-      if (activeMode === 'vertical') {
-        const velocity = currentDy / dt;
-        const shouldClose = currentDy >= 88 || (currentDy >= 32 && velocity >= 0.45);
-        if (shouldClose && activeImg) {
-          activeImg.style.transition = 'transform 0.2s cubic-bezier(0.2, 0.9, 0.2, 1), opacity 0.2s ease';
-          activeImg.style.transform = 'translate3d(0, 100vh, 0) scale(0.82)';
-          activeImg.style.opacity = '0';
-          backdrop.style.transition = 'background-color 0.2s ease';
-          backdrop.style.backgroundColor = 'rgba(14, 14, 15, 0)';
-          if (closeBtn) {
-            closeBtn.style.transition = 'opacity 0.15s ease';
-            closeBtn.style.opacity = '0';
-          }
-          if (counterEl) {
-            counterEl.style.transition = 'opacity 0.15s ease';
-            counterEl.style.opacity = '0';
-          }
-          setTimeout(closeLightbox, 190);
-        } else {
-          resetVertical();
+      const velocity = currentDy / dt;
+      const shouldClose = currentDy >= 88 || (currentDy >= 32 && velocity >= 0.45);
+      if (shouldClose && activeImg) {
+        activeImg.style.transition = 'transform 0.2s cubic-bezier(0.2, 0.9, 0.2, 1), opacity 0.2s ease';
+        activeImg.style.transform = 'translate3d(0, 100vh, 0) scale(0.82)';
+        activeImg.style.opacity = '0';
+        backdrop.style.transition = 'background-color 0.2s ease';
+        backdrop.style.backgroundColor = 'rgba(14, 14, 15, 0)';
+        if (closeBtn) {
+          closeBtn.style.transition = 'opacity 0.15s ease';
+          closeBtn.style.opacity = '0';
         }
-      } else if (activeMode === 'horizontal') {
-        const velocity = Math.abs(currentDx) / dt;
-        const canNext = currentDx < 0 && state.lightboxIndex < state.lightboxPhotoIds.length - 1;
-        const canPrev = currentDx > 0 && state.lightboxIndex > 0;
-        const shouldStep = Math.abs(currentDx) >= Math.min(72, cachedVw * 0.18) || (Math.abs(currentDx) >= 20 && velocity >= 0.32);
-        if (shouldStep && (canNext || canPrev)) {
-          stepLightboxPhoto(canNext ? 1 : -1);
-        } else {
-          syncLightboxControls(true);
+        if (counterEl) {
+          counterEl.style.transition = 'opacity 0.15s ease';
+          counterEl.style.opacity = '0';
         }
+        setTimeout(closeLightbox, 190);
+      } else {
+        resetVertical();
       }
     };
 
@@ -3632,7 +3626,6 @@
         return `<div class="photo-lightbox-slide"><img src="${src}" alt="첨부 사진 원본" class="photo-lightbox-img" decoding="async" draggable="false" /></div>`;
       })
       .join('');
-    const initVw = window.innerWidth || 390;
 
     slot.innerHTML = `
       <div class="photo-lightbox-backdrop" data-action="close-photo-lightbox" role="dialog" aria-modal="true" aria-label="사진 크게 보기">
@@ -3640,18 +3633,20 @@
         <button type="button" class="photo-lightbox-close" data-action="close-photo-lightbox" aria-label="닫기">×</button>
         ${prevBtnHtml}
         <div class="photo-lightbox-viewport">
-          <div class="photo-lightbox-track" style="transform: translate3d(${-state.lightboxIndex * initVw}px, 0, 0);">
-            ${slidesHtml}
-          </div>
+          ${slidesHtml}
         </div>
         ${nextBtnHtml}
       </div>
     `;
     const backdrop = slot.querySelector('.photo-lightbox-backdrop');
-    const track = slot.querySelector('.photo-lightbox-track');
+    const viewport = slot.querySelector('.photo-lightbox-viewport');
     const closeBtn = slot.querySelector('.photo-lightbox-close');
     const counterEl = slot.querySelector('.photo-lightbox-counter');
-    bindLightboxSwipe(backdrop, track, closeBtn, counterEl);
+    if (viewport && state.lightboxIndex > 0) {
+      const vw = viewport.clientWidth || window.innerWidth || 390;
+      viewport.scrollLeft = state.lightboxIndex * vw;
+    }
+    bindLightboxSwipe(backdrop, viewport, closeBtn, counterEl);
   }
 
   async function handlePhotoFilesSelected(fileList) {
@@ -3960,7 +3955,7 @@
           • <strong>홈 화면 앱으로 쓰기</strong>: Safari 하단 공유 버튼 → <em>홈 화면에 추가</em><br/>
           • <strong>잠금 화면 바로 쓰기 (추후 제공 예정)</strong>: 단축어 앱의 <em>URL 열기</em>는 일반 Safari로 열려 홈 화면 앱의 기록과 연동되지 않습니다. 홈 화면 앱과 연동되는 빠른 쓰기 기능은 추후 업데이트로 제공될 예정입니다.
         </div>
-        <div class="sys-label" style="opacity:0.65; text-align:right;">오늘 한 장 · v53</div>
+        <div class="sys-label" style="opacity:0.65; text-align:right;">오늘 한 장 · v54</div>
       </section>
     `;
   }

@@ -586,31 +586,33 @@ body.is-composing .scroll-top-row {
   justify-content: center;
   padding: 0;
   overflow: hidden;
-  touch-action: none;
   overscroll-behavior: contain;
   animation: memoryFadeIn 0.16s ease;
 }
 
 .photo-lightbox-viewport {
-  width: 100%;
-  height: 100%;
-  overflow: hidden;
-  contain: layout paint;
-}
-
-.photo-lightbox-track {
   display: flex;
   width: 100%;
   height: 100%;
-  will-change: transform;
-  backface-visibility: hidden;
-  -webkit-backface-visibility: hidden;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scroll-snap-type: x mandatory;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  touch-action: pan-x;
+}
+
+.photo-lightbox-viewport::-webkit-scrollbar {
+  display: none;
 }
 
 .photo-lightbox-slide {
   flex: 0 0 100%;
   width: 100%;
   height: 100%;
+  scroll-snap-align: center;
+  scroll-snap-stop: always;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -696,7 +698,7 @@ body.is-composing .scroll-top-row {
   transform: translateZ(0);
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
-  touch-action: none;
+  touch-action: pan-x;
   user-select: none;
   -webkit-user-select: none;
   -webkit-user-drag: none;
