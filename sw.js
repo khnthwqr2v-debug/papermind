@@ -1,13 +1,13 @@
-const CACHE_NAME = 'oneul-han-jang-v48';
+const CACHE_NAME = 'oneul-han-jang-v49';
 const ASSETS = [
   './',
   './index.html',
-  './styles.css?v=48',
-  './app.js?v=48',
-  './manifest.webmanifest?v=48',
-  './apple-touch-icon.png?v=48',
-  './icon-192.png?v=48',
-  './icon-512.png?v=48'
+  './styles.css?v=49',
+  './app.js?v=49',
+  './manifest.webmanifest?v=49',
+  './apple-touch-icon.png?v=49',
+  './icon-192.png?v=49',
+  './icon-512.png?v=49'
 ];
 
 self.addEventListener('install', (event) => {
