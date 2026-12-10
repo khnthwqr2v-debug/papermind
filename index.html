@@ -23,7 +23,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Gowun+Batang:wght@400;700&family=Gowun+Dodum&family=Hahmlet:wght@400;600&family=Noto+Sans+KR:wght@400;500;700&family=Noto+Serif+KR:wght@400;600&display=swap" rel="stylesheet" />
 
-  <link rel="stylesheet" href="./styles.css?v=43" />
+  <link rel="stylesheet" href="./styles.css?v=44" />
 </head>
 <body>
   <div id="app-shell" class="app-shell">
@@ -49,6 +49,9 @@
 
     <!-- Dormant Memory Resurface Popup Slot -->
     <div id="memory-modal-slot"></div>
+
+    <!-- Fullscreen Photo Lightbox Slot -->
+    <div id="photo-lightbox-slot"></div>
 
     <!-- Bottom 5-Tab Bar -->
     <nav class="tab-bar" aria-label="주 메뉴">
@@ -86,9 +89,10 @@
     </nav>
   </div>
 
-  <!-- Hidden file input for JSON restore -->
+  <!-- Hidden file inputs for JSON restore & photo attachment -->
   <input id="import-file-input" type="file" accept="application/json,.json" hidden />
+  <input id="memo-photo-input" type="file" accept="image/*" multiple hidden />
 
-  <script src="./app.js?v=43" defer></script>
+  <script src="./app.js?v=44" defer></script>
 </body>
 </html>

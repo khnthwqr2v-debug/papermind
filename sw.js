@@ -1,9 +1,9 @@
-const CACHE_NAME = 'oneul-han-jang-v43';
+const CACHE_NAME = 'oneul-han-jang-v44';
 const ASSETS = [
   './',
   './index.html',
-  './styles.css?v=43',
-  './app.js?v=43',
+  './styles.css?v=44',
+  './app.js?v=44',
   './manifest.webmanifest',
   './apple-touch-icon.png',
   './icon-192.png',

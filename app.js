@@ -588,6 +588,10 @@
     activeTab: 'today',
     draftText: '',
     dateDraftText: '',
+    draftPhotos: [],
+    draftLinks: [],
+    attachMenuOpen: false,
+    lightboxPhotoId: null,
     memos: [],
     ignoredTodoPhrases: [],
     settings: { ...DEFAULT_SETTINGS },
@@ -616,7 +620,155 @@
     memoryBannerMemoId: null
   };
 
-  // MARK: - Persistence
+  // MARK: - Persistence & IndexedDB Photo Store
+
+  const PhotoStore = (() => {
+    const DB_NAME = 'oneul_han_jang_media_v1';
+    const STORE_NAME = 'photos';
+    const cache = new Map();
+    let dbPromise = null;
+
+    function openDb() {
+      if (dbPromise) return dbPromise;
+      if (typeof indexedDB === 'undefined') return Promise.resolve(null);
+      dbPromise = new Promise((resolve) => {
+        try {
+          const req = indexedDB.open(DB_NAME, 1);
+          req.onupgradeneeded = () => {
+            const db = req.result;
+            if (!db.objectStoreNames.contains(STORE_NAME)) {
+              db.createObjectStore(STORE_NAME);
+            }
+          };
+          req.onsuccess = () => resolve(req.result);
+          req.onerror = () => resolve(null);
+        } catch {
+          resolve(null);
+        }
+      });
+      return dbPromise;
+    }
+
+    async function loadAll() {
+      const db = await openDb();
+      if (!db) return;
+      return new Promise((resolve) => {
+        try {
+          const tx = db.transaction(STORE_NAME, 'readonly');
+          const store = tx.objectStore(STORE_NAME);
+          const req = store.openCursor();
+          req.onsuccess = (e) => {
+            const cursor = e.target.result;
+            if (cursor) {
+              cache.set(String(cursor.key), String(cursor.value));
+              cursor.continue();
+            } else {
+              resolve();
+            }
+          };
+          req.onerror = () => resolve();
+        } catch {
+          resolve();
+        }
+      });
+    }
+
+    async function put(id, dataUrl) {
+      if (!id || !dataUrl) return;
+      cache.set(id, dataUrl);
+      const db = await openDb();
+      if (!db) return;
+      return new Promise((resolve) => {
+        try {
+          const tx = db.transaction(STORE_NAME, 'readwrite');
+          tx.objectStore(STORE_NAME).put(dataUrl, id);
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => resolve();
+        } catch {
+          resolve();
+        }
+      });
+    }
+
+    function get(id) {
+      return cache.get(id) || '';
+    }
+
+    async function clearAll() {
+      cache.clear();
+      const db = await openDb();
+      if (!db) return;
+      return new Promise((resolve) => {
+        try {
+          const tx = db.transaction(STORE_NAME, 'readwrite');
+          tx.objectStore(STORE_NAME).clear();
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => resolve();
+        } catch {
+          resolve();
+        }
+      });
+    }
+
+    function compressFile(file, maxSide = 960, quality = 0.78) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error('이미지를 읽지 못했습니다.'));
+        reader.onload = () => {
+          const rawUrl = String(reader.result || '');
+          const img = new Image();
+          img.onerror = () => resolve(rawUrl);
+          img.onload = () => {
+            try {
+              let w = img.naturalWidth || img.width;
+              let h = img.naturalHeight || img.height;
+              if (w > maxSide || h > maxSide) {
+                if (w >= h) {
+                  h = Math.round((h * maxSide) / w);
+                  w = maxSide;
+                } else {
+                  w = Math.round((w * maxSide) / h);
+                  h = maxSide;
+                }
+              }
+              const canvas = document.createElement('canvas');
+              canvas.width = Math.max(1, w);
+              canvas.height = Math.max(1, h);
+              const ctx = canvas.getContext('2d');
+              ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+              resolve(canvas.toDataURL('image/jpeg', quality));
+            } catch {
+              resolve(rawUrl);
+            }
+          };
+          img.src = rawUrl;
+        };
+        reader.readAsDataURL(file);
+      });
+    }
+
+    return { loadAll, put, get, clearAll, compressFile };
+  })();
+
+  function normalizeLinkInput(raw) {
+    const trimmed = String(raw || '').trim();
+    if (!trimmed) return null;
+    const withProto = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+    try {
+      const u = new URL(withProto);
+      if (!u.hostname || !u.hostname.includes('.')) return null;
+      const host = u.hostname.replace(/^www\./i, '');
+      const path = u.pathname && u.pathname !== '/' ? u.pathname.replace(/\/$/, '') : '';
+      const combined = `${host}${path}`;
+      return {
+        id: generateId(),
+        url: u.toString(),
+        label: combined.length > 34 ? `${combined.slice(0, 34)}…` : combined
+      };
+    } catch {
+      return null;
+    }
+  }
 
   function safeGet(key) {
     try {
@@ -738,6 +890,31 @@
       internalCategory: cat,
       categorySource: m.categorySource || 'local',
       checklistItems: checklists,
+      photos: Array.isArray(m.photos)
+        ? m.photos
+            .map((p) => {
+              if (typeof p === 'string') return { id: p };
+              if (p && p.id) {
+                if (p.dataUrl) PhotoStore.put(p.id, p.dataUrl);
+                return { id: String(p.id) };
+              }
+              return null;
+            })
+            .filter(Boolean)
+        : [],
+      links: Array.isArray(m.links)
+        ? m.links
+            .map((l) =>
+              l && l.url
+                ? {
+                    id: l.id || generateId(),
+                    url: String(l.url),
+                    label: String(l.label || l.url)
+                  }
+                : null
+            )
+            .filter(Boolean)
+        : [],
       migratedV2: true,
       isGuide: Boolean(m.isGuide),
       isSample: Boolean(m.isSample)
@@ -1135,7 +1312,9 @@
 
   function addMemo(rawText, customDate = null) {
     const cleaned = KoreanSpellHelper.quickFix(rawText);
-    if (!cleaned) return;
+    const attachedPhotos = state.draftPhotos.map((p) => ({ id: p.id }));
+    const attachedLinks = state.draftLinks.map((l) => ({ ...l }));
+    if (!cleaned && attachedPhotos.length === 0 && attachedLinks.length === 0) return;
 
     const now = customDate ? new Date(customDate) : new Date();
     const todayKey = toDayKey(new Date());
@@ -1143,8 +1322,8 @@
     const isFutureSchedule = Boolean(customDate && targetDayKey > todayKey);
 
     const ignoredSet = new Set(state.ignoredTodoPhrases);
-    let checklists = ActionParser.extractChecklists(cleaned, ignoredSet);
-    if (isFutureSchedule && checklists.length === 0) {
+    let checklists = cleaned ? ActionParser.extractChecklists(cleaned, ignoredSet) : [];
+    if (isFutureSchedule && checklists.length === 0 && cleaned) {
       checklists = cleaned
         .split(/\r?\n/)
         .map((line) => ActionParser.cleanLeadingMarker(line).trim())
@@ -1158,7 +1337,9 @@
     }
     const category = isFutureSchedule && checklists.length > 0
       ? '체크리스트'
-      : MemoClassifier.classify(cleaned, checklists);
+      : cleaned
+        ? MemoClassifier.classify(cleaned, checklists)
+        : '정보·기록';
     const memoId = generateId();
 
     const memo = {
@@ -1170,12 +1351,17 @@
       internalCategory: category,
       categorySource: 'local',
       checklistItems: checklists,
+      photos: attachedPhotos,
+      links: attachedLinks,
       migratedV2: true
     };
 
     state.memos.push(memo);
     if (customDate) state.dateDraftText = '';
     else state.draftText = '';
+    state.draftPhotos = [];
+    state.draftLinks = [];
+    state.attachMenuOpen = false;
     document.body.classList.remove('is-composing');
     document.documentElement.style.removeProperty('--app-height');
     if (document.activeElement && typeof document.activeElement.blur === 'function') {
@@ -1193,12 +1379,14 @@
       showToast(`${formatKoreanDate(now)} 일정으로 등록했어요.`);
     }
 
-    enrichMemoWithGemini(memoId, cleaned, 'Gemini AI가 문맥과 할 일을 정확히 정리했어요.');
+    if (cleaned) {
+      enrichMemoWithGemini(memoId, cleaned, 'Gemini AI가 문맥과 할 일을 정확히 정리했어요.');
+    }
   }
 
   function addMemoForSelectedDay(rawText) {
     const cleaned = KoreanSpellHelper.quickFix(rawText);
-    if (!cleaned) return;
+    if (!cleaned && state.draftPhotos.length === 0 && state.draftLinks.length === 0) return;
     const todayKey = toDayKey(new Date());
     const dayKey = state.selectedDayKey || todayKey;
     let targetDate = new Date();
@@ -1675,11 +1863,19 @@
   }
 
   function exportBackupJson() {
+    const photoMap = {};
+    for (const m of state.memos) {
+      for (const p of m.photos || []) {
+        const dataUrl = PhotoStore.get(p.id);
+        if (dataUrl) photoMap[p.id] = dataUrl;
+      }
+    }
     const payload = {
       app: '오늘 한 장 (PaperMindWeb)',
       exportedAt: new Date().toISOString(),
       settings: state.settings,
-      memos: state.memos
+      memos: state.memos,
+      photos: photoMap
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
@@ -1701,6 +1897,13 @@
         const list = Array.isArray(parsed) ? parsed : parsed.memos;
         if (!Array.isArray(list)) {
           throw new Error('유효한 백업 형식이 아닙니다.');
+        }
+        if (parsed.photos && typeof parsed.photos === 'object') {
+          for (const [pid, dataUrl] of Object.entries(parsed.photos)) {
+            if (typeof dataUrl === 'string' && dataUrl.startsWith('data:image/')) {
+              PhotoStore.put(pid, dataUrl);
+            }
+          }
         }
         state.memos = list.map(normalizeMemo);
         if (parsed.settings) {
@@ -1847,10 +2050,44 @@
               `
               : '';
 
+          const editPhotosHtml = (entry.photos || []).length
+            ? `
+              <div class="entry-edit-attachments">
+                ${entry.photos
+                  .map((p) => {
+                    const src = PhotoStore.get(p.id);
+                    return src
+                      ? `<span class="draft-photo-wrap"><img src="${src}" alt="첨부 사진" class="draft-photo-thumb" /><button type="button" class="draft-remove-btn" aria-label="사진 삭제" data-action="remove-memo-photo" data-memo-id="${escapeHtml(entry.id)}" data-photo-id="${escapeHtml(p.id)}">×</button></span>`
+                      : '';
+                  })
+                  .join('')}
+              </div>
+            `
+            : '';
+
+          const editLinksHtml = (entry.links || []).length
+            ? `
+              <div class="entry-check-chips">
+                ${entry.links
+                  .map(
+                    (l) => `
+                  <span class="entry-check-chip">
+                    <span>${escapeHtml(l.label)}</span>
+                    <button type="button" class="entry-check-chip-del" aria-label="링크 삭제" data-action="remove-memo-link" data-memo-id="${escapeHtml(entry.id)}" data-link-id="${escapeHtml(l.id)}">×</button>
+                  </span>
+                `
+                  )
+                  .join('')}
+              </div>
+            `
+            : '';
+
           return `
             ${divider}
             <div class="entry-edit-box">
               <textarea id="inline-edit-input" class="entry-edit-textarea">${escapeHtml(state.editingText)}</textarea>
+              ${editPhotosHtml}
+              ${editLinksHtml}
               ${chipsHtml}
               <div class="entry-edit-buttons" style="justify-content:space-between; align-items:center;">
                 <div style="display:flex; align-items:center; gap:4px;">
@@ -1865,6 +2102,36 @@
             </div>
           `;
         }
+        const entryPhotosHtml = (entry.photos || []).length
+          ? `
+            <div class="entry-photos-row">
+              ${entry.photos
+                .map((p) => {
+                  const src = PhotoStore.get(p.id);
+                  return src
+                    ? `<button type="button" class="entry-photo-btn" data-action="open-photo-lightbox" data-photo-id="${escapeHtml(p.id)}" aria-label="사진 크게 보기"><img src="${src}" alt="첨부 사진" class="entry-photo-thumb" loading="lazy" /></button>`
+                    : '';
+                })
+                .join('')}
+            </div>
+          `
+          : '';
+        const entryLinksHtml = (entry.links || []).length
+          ? `
+            <div class="entry-links-row">
+              ${entry.links
+                .map(
+                  (l) => `
+                <a class="entry-link-chip" href="${escapeHtml(l.url)}" target="_blank" rel="noopener noreferrer" data-action="open-external-link">
+                  <svg class="entry-link-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+                  <span class="entry-link-label">${escapeHtml(l.label)}</span>
+                </a>
+              `
+                )
+                .join('')}
+            </div>
+          `
+          : '';
         return `
           ${divider}
           <div class="entry-swipe-wrap" data-memo-id="${escapeHtml(entry.id)}">
@@ -1873,7 +2140,9 @@
             </div>
             <article class="entry-item entry-tappable entry-swipe-fg" data-action="start-edit" data-memo-id="${escapeHtml(entry.id)}">
               <div class="entry-time-subtle">${escapeHtml(formatKoreanTime(entry.createdAt))}${entry.isGuide ? ' · 시작 가이드' : entry.isSample ? ' · 예시' : ''}</div>
-              <div class="writing-text">${escapeHtml(entry.content)}</div>
+              ${entry.content ? `<div class="writing-text">${escapeHtml(entry.content)}</div>` : ''}
+              ${entryPhotosHtml}
+              ${entryLinksHtml}
             </article>
           </div>
         `;
@@ -1951,19 +2220,77 @@
       `
       : '';
 
+    const draftAttachmentsHtml =
+      state.draftPhotos.length > 0 || state.draftLinks.length > 0
+        ? `
+          <div class="composer-attachments-bar">
+            ${state.draftPhotos
+              .map(
+                (p) => `
+              <span class="draft-photo-wrap">
+                <img src="${p.dataUrl}" alt="첨부 미리보기" class="draft-photo-thumb" />
+                <button type="button" class="draft-remove-btn" aria-label="사진 제거" data-action="remove-draft-photo" data-photo-id="${escapeHtml(p.id)}">×</button>
+              </span>
+            `
+              )
+              .join('')}
+            ${state.draftLinks
+              .map(
+                (l) => `
+              <span class="draft-link-pill">
+                <span class="draft-link-text">${escapeHtml(l.label)}</span>
+                <button type="button" class="draft-link-remove" aria-label="링크 제거" data-action="remove-draft-link" data-link-id="${escapeHtml(l.id)}">×</button>
+              </span>
+            `
+              )
+              .join('')}
+          </div>
+        `
+        : '';
+
+    const attachMenuHtml = state.attachMenuOpen
+      ? `
+        <div class="composer-attach-menu" role="menu">
+          <button type="button" class="composer-attach-item" role="menuitem" data-action="pick-memo-photo">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>
+            <span>사진 추가</span>
+          </button>
+          <button type="button" class="composer-attach-item" role="menuitem" data-action="add-draft-link">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+            <span>링크 추가</span>
+          </button>
+        </div>
+      `
+      : '';
+
+    const canSubmit = Boolean(draftVal.trim() || state.draftPhotos.length > 0 || state.draftLinks.length > 0);
+
     return `
       <div class="composer-dock">
         ${scrollTopHtml}
         <section class="paper-surface composer-card">
+          ${draftAttachmentsHtml}
           <div class="composer-inline-row">
-            <textarea
-              id="composer-input"
-              class="composer-textarea"
-              rows="1"
-              enterkeyhint="enter"
-              placeholder="${escapeHtml(placeholder)}"
-            >${escapeHtml(draftVal)}</textarea>
-            <button type="button" id="btn-submit-memo" class="btn-primary composer-submit-btn" ${draftVal.trim() ? '' : 'disabled'}>기록</button>
+            <div class="composer-input-wrap">
+              <textarea
+                id="composer-input"
+                class="composer-textarea"
+                rows="1"
+                enterkeyhint="enter"
+                placeholder="${escapeHtml(placeholder)}"
+              >${escapeHtml(draftVal)}</textarea>
+              ${attachMenuHtml}
+              <button
+                type="button"
+                class="composer-attach-btn ${state.attachMenuOpen ? 'is-open' : ''}"
+                data-action="toggle-attach-menu"
+                aria-label="사진 또는 링크 추가"
+                title="사진·링크 추가"
+              >
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
+              </button>
+            </div>
+            <button type="button" id="btn-submit-memo" class="btn-primary composer-submit-btn" ${canSubmit ? '' : 'disabled'}>기록</button>
           </div>
           <div class="composer-foot">
             <span class="composer-hint">${escapeHtml(hintText)}</span>
@@ -1971,7 +2298,7 @@
         </section>
       </div>
     `;
-                                                                                              }
+  }
 
   function renderAllRecordsBody() {
     const q = state.searchQuery.trim().toLowerCase();
@@ -2978,7 +3305,54 @@
   function closeMemoryPopup() {
     state.memoryPopupMemoId = null;
     renderMemoryModal();
+  }
+
+  function renderPhotoLightbox() {
+    const slot = document.getElementById('photo-lightbox-slot');
+    if (!slot) return;
+    if (!state.lightboxPhotoId) {
+      slot.innerHTML = '';
+      return;
+    }
+    const src = PhotoStore.get(state.lightboxPhotoId);
+    if (!src) {
+      state.lightboxPhotoId = null;
+      slot.innerHTML = '';
+      return;
+    }
+    slot.innerHTML = `
+      <div class="photo-lightbox-backdrop" data-action="close-photo-lightbox" role="dialog" aria-modal="true" aria-label="사진 크게 보기">
+        <button type="button" class="photo-lightbox-close" data-action="close-photo-lightbox" aria-label="닫기">×</button>
+        <img src="${src}" alt="첨부 사진 원본" class="photo-lightbox-img" />
+      </div>
+    `;
+  }
+
+  async function handlePhotoFilesSelected(fileList) {
+    const files = Array.from(fileList || []).filter((f) => f && f.type && f.type.startsWith('image/'));
+    if (files.length === 0) return;
+    const remaining = Math.max(0, 4 - state.draftPhotos.length);
+    if (remaining === 0) {
+      showToast('한 기록당 사진은 최대 4장까지 첨부할 수 있어요.');
+      return;
+    }
+    const toProcess = files.slice(0, remaining);
+    for (const file of toProcess) {
+      try {
+        const dataUrl = await PhotoStore.compressFile(file);
+        const id = generateId();
+        await PhotoStore.put(id, dataUrl);
+        state.draftPhotos.push({ id, dataUrl });
+      } catch {
+        showToast('일부 사진을 불러오지 못했어요.');
       }
+    }
+    state.attachMenuOpen = false;
+    render();
+    if (files.length > remaining) {
+      showToast('최대 4장까지만 첨부했어요.');
+    }
+  }
 
   function renderMemoryModal() {
     const slot = document.getElementById('memory-modal-slot');
@@ -3227,7 +3601,7 @@
           • <strong>홈 화면 앱으로 쓰기</strong>: Safari 하단 공유 버튼 → <em>홈 화면에 추가</em><br/>
           • <strong>잠금 화면 바로 쓰기 (추후 제공 예정)</strong>: 단축어 앱의 <em>URL 열기</em>는 일반 Safari로 열려 홈 화면 앱의 기록과 연동되지 않습니다. 홈 화면 앱과 연동되는 빠른 쓰기 기능은 추후 업데이트로 제공될 예정입니다.
         </div>
-        <div class="sys-label" style="opacity:0.65; text-align:right;">오늘 한 장 · v43</div>
+        <div class="sys-label" style="opacity:0.65; text-align:right;">오늘 한 장 · v44</div>
       </section>
     `;
   }
@@ -3303,9 +3677,10 @@
       const comp = document.getElementById('composer-input');
       const submitBtn = document.getElementById('btn-submit-memo');
       const submitFromSlot = () => {
-        if (!comp?.value.trim()) return;
-        if (state.activeTab === 'all') addMemoForSelectedDay(comp.value);
-        else addMemo(comp.value);
+        const val = comp?.value || '';
+        if (!val.trim() && state.draftPhotos.length === 0 && state.draftLinks.length === 0) return;
+        if (state.activeTab === 'all') addMemoForSelectedDay(val);
+        else addMemo(val);
       };
 
       const autoResizeComposer = () => {
@@ -3340,7 +3715,9 @@
         comp.addEventListener('input', (e) => {
           if (state.activeTab === 'all') state.dateDraftText = e.target.value;
           else state.draftText = e.target.value;
-          if (submitBtn) submitBtn.disabled = !e.target.value.trim();
+          if (submitBtn) {
+            submitBtn.disabled = !e.target.value.trim() && state.draftPhotos.length === 0 && state.draftLinks.length === 0;
+          }
           autoResizeComposer();
           if (document.body.classList.contains('is-composing')) {
             scrollComposerAboveKeyboard();
@@ -3570,6 +3947,14 @@
 
     document.getElementById('app-shell').addEventListener('click', (e) => {
       if (Date.now() < suppressNextTapUntil) return;
+      if (
+        state.attachMenuOpen &&
+        !e.target.closest('.composer-attach-menu') &&
+        !e.target.closest('.composer-attach-btn')
+      ) {
+        state.attachMenuOpen = false;
+        render();
+      }
       const target = e.target.closest('[data-action]');
       if (!target) return;
 
@@ -3579,6 +3964,85 @@
       switch (action) {
         case 'scroll-to-top': {
           document.getElementById('main-content')?.scrollTo({ top: 0, behavior: 'smooth' });
+          break;
+        }
+        case 'toggle-attach-menu': {
+          state.attachMenuOpen = !state.attachMenuOpen;
+          render();
+          break;
+        }
+        case 'pick-memo-photo': {
+          state.attachMenuOpen = false;
+          render();
+          document.getElementById('memo-photo-input')?.click();
+          break;
+        }
+        case 'add-draft-link': {
+          state.attachMenuOpen = false;
+          if (state.draftLinks.length >= 4) {
+            render();
+            showToast('한 기록당 링크는 최대 4개까지 추가할 수 있어요.');
+            break;
+          }
+          const rawUrl = prompt('첨부할 링크 주소를 입력하세요 (예: https://...)');
+          if (rawUrl && rawUrl.trim()) {
+            const parsed = normalizeLinkInput(rawUrl);
+            if (!parsed) {
+              showToast('올바른 링크 주소를 입력해 주세요.');
+            } else {
+              state.draftLinks.push(parsed);
+            }
+          }
+          render();
+          break;
+        }
+        case 'remove-draft-photo': {
+          const pid = target.dataset.photoId;
+          state.draftPhotos = state.draftPhotos.filter((p) => p.id !== pid);
+          render();
+          break;
+        }
+        case 'remove-draft-link': {
+          const lid = target.dataset.linkId;
+          state.draftLinks = state.draftLinks.filter((l) => l.id !== lid);
+          render();
+          break;
+        }
+        case 'remove-memo-photo': {
+          const pid = target.dataset.photoId;
+          const memo = state.memos.find((m) => m.id === memoId);
+          if (memo && Array.isArray(memo.photos)) {
+            memo.photos = memo.photos.filter((p) => p.id !== pid);
+            saveMemos();
+            render();
+          }
+          break;
+        }
+        case 'remove-memo-link': {
+          const lid = target.dataset.linkId;
+          const memo = state.memos.find((m) => m.id === memoId);
+          if (memo && Array.isArray(memo.links)) {
+            memo.links = memo.links.filter((l) => l.id !== lid);
+            saveMemos();
+            render();
+          }
+          break;
+        }
+        case 'open-photo-lightbox': {
+          const pid = target.dataset.photoId;
+          if (pid && PhotoStore.get(pid)) {
+            state.lightboxPhotoId = pid;
+            renderPhotoLightbox();
+          }
+          break;
+        }
+        case 'close-photo-lightbox': {
+          state.lightboxPhotoId = null;
+          renderPhotoLightbox();
+          break;
+        }
+        case 'open-external-link': {
+          // Allow native <a> navigation without triggering parent start-edit
           break;
         }
         case 'toggle-sheet-checks-collapse': {
@@ -3824,9 +4288,15 @@
             state.searchQuery = '';
             state.draftText = '';
             state.dateDraftText = '';
+            state.draftPhotos = [];
+            state.draftLinks = [];
+            state.attachMenuOpen = false;
+            state.lightboxPhotoId = null;
             state.editingMemoID = null;
             dismissMemoryBanner();
             closeMemoryPopup();
+            renderPhotoLightbox();
+            PhotoStore.clearAll();
             saveMemos();
             render();
             showToast('모든 기록을 비웠어요.');
@@ -3839,6 +4309,13 @@
     document.getElementById('import-file-input')?.addEventListener('change', (e) => {
       const file = e.target.files?.[0];
       if (file) importBackupFile(file);
+      e.target.value = '';
+    });
+
+    document.getElementById('memo-photo-input')?.addEventListener('change', (e) => {
+      if (e.target.files && e.target.files.length > 0) {
+        handlePhotoFilesSelected(e.target.files);
+      }
       e.target.value = '';
     });
 
@@ -3962,6 +4439,11 @@
 
     let swReloading = false;
     render();
+    PhotoStore.loadAll().then(() => {
+      if (state.memos.some((m) => m.photos && m.photos.length > 0)) {
+        render();
+      }
+    });
     if (params.get('compose') !== '1') {
       setTimeout(() => {
         if (!swReloading) maybeAutoOpenMemoryPopup();
