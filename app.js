@@ -710,7 +710,7 @@
       });
     }
 
-    function compressFile(file, maxSide = 960, quality = 0.78) {
+    function compressFile(file, maxSide = 1920, quality = 0.92) {
       return new Promise((resolve, reject) => {
         const reader = new FileReader();
         reader.onerror = () => reject(new Error('이미지를 읽지 못했습니다.'));
@@ -735,6 +735,8 @@
               canvas.width = Math.max(1, w);
               canvas.height = Math.max(1, h);
               const ctx = canvas.getContext('2d');
+              ctx.imageSmoothingEnabled = true;
+              ctx.imageSmoothingQuality = 'high';
               ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
               resolve(canvas.toDataURL('image/jpeg', quality));
             } catch {
@@ -3307,6 +3309,104 @@
     renderMemoryModal();
   }
 
+  function bindLightboxSwipe(backdrop, img, closeBtn) {
+    if (!backdrop || !img) return;
+    let startX = 0;
+    let startY = 0;
+    let startTime = 0;
+    let dragging = false;
+    let locked = false;
+    let currentDy = 0;
+
+    const resetVisual = () => {
+      img.style.transition = 'transform 0.24s cubic-bezier(0.22, 1, 0.36, 1)';
+      img.style.transform = 'translate3d(0, 0, 0) scale(1)';
+      backdrop.style.transition = 'background-color 0.24s ease';
+      backdrop.style.backgroundColor = 'rgba(14, 14, 15, 0.86)';
+      if (closeBtn) {
+        closeBtn.style.transition = 'opacity 0.2s ease';
+        closeBtn.style.opacity = '1';
+      }
+    };
+
+    backdrop.addEventListener('touchstart', (e) => {
+      if (!e.touches || e.touches.length !== 1) return;
+      if (e.target && e.target.closest('.photo-lightbox-close')) return;
+      const t = e.touches[0];
+      startX = t.clientX;
+      startY = t.clientY;
+      startTime = Date.now();
+      dragging = false;
+      locked = false;
+      currentDy = 0;
+      delete backdrop.dataset.justDragged;
+    }, { passive: true });
+
+    backdrop.addEventListener('touchmove', (e) => {
+      if (!e.touches || e.touches.length !== 1) return;
+      const t = e.touches[0];
+      const dx = t.clientX - startX;
+      const dy = t.clientY - startY;
+
+      if (!locked && !dragging) {
+        if (Math.abs(dy) > 6 || Math.abs(dx) > 6) {
+          if (dy > 0 && Math.abs(dy) > Math.abs(dx)) {
+            dragging = true;
+          } else {
+            locked = true;
+          }
+        }
+      }
+
+      if (!dragging) return;
+      e.preventDefault();
+      currentDy = Math.max(0, dy);
+      const progress = Math.min(1, currentDy / 320);
+      const scale = Math.max(0.84, 1 - progress * 0.16);
+      const alpha = Math.max(0.12, 0.86 * (1 - progress * 0.9));
+
+      img.style.transition = 'none';
+      img.style.transform = `translate3d(0, ${currentDy}px, 0) scale(${scale})`;
+      backdrop.style.transition = 'none';
+      backdrop.style.backgroundColor = `rgba(14, 14, 15, ${alpha.toFixed(3)})`;
+      if (closeBtn) {
+        closeBtn.style.transition = 'none';
+        closeBtn.style.opacity = String(Math.max(0, 1 - progress * 2.2));
+      }
+    }, { passive: false });
+
+    const finishSwipe = () => {
+      if (!dragging) return;
+      dragging = false;
+      const dt = Math.max(1, Date.now() - startTime);
+      const velocity = currentDy / dt;
+      const shouldClose = currentDy >= 88 || (currentDy >= 32 && velocity >= 0.45);
+      backdrop.dataset.justDragged = '1';
+      setTimeout(() => { delete backdrop.dataset.justDragged; }, 260);
+
+      if (shouldClose) {
+        img.style.transition = 'transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease';
+        img.style.transform = 'translate3d(0, 100vh, 0) scale(0.82)';
+        img.style.opacity = '0';
+        backdrop.style.transition = 'background-color 0.2s ease';
+        backdrop.style.backgroundColor = 'rgba(14, 14, 15, 0)';
+        if (closeBtn) {
+          closeBtn.style.transition = 'opacity 0.15s ease';
+          closeBtn.style.opacity = '0';
+        }
+        setTimeout(() => {
+          state.lightboxPhotoId = null;
+          renderPhotoLightbox();
+        }, 190);
+      } else {
+        resetVisual();
+      }
+    };
+
+    backdrop.addEventListener('touchend', finishSwipe, { passive: true });
+    backdrop.addEventListener('touchcancel', finishSwipe, { passive: true });
+  }
+
   function renderPhotoLightbox() {
     const slot = document.getElementById('photo-lightbox-slot');
     if (!slot) return;
@@ -3323,9 +3423,13 @@
     slot.innerHTML = `
       <div class="photo-lightbox-backdrop" data-action="close-photo-lightbox" role="dialog" aria-modal="true" aria-label="사진 크게 보기">
         <button type="button" class="photo-lightbox-close" data-action="close-photo-lightbox" aria-label="닫기">×</button>
-        <img src="${src}" alt="첨부 사진 원본" class="photo-lightbox-img" />
+        <img src="${src}" alt="첨부 사진 원본" class="photo-lightbox-img" draggable="false" />
       </div>
     `;
+    const backdrop = slot.querySelector('.photo-lightbox-backdrop');
+    const img = slot.querySelector('.photo-lightbox-img');
+    const closeBtn = slot.querySelector('.photo-lightbox-close');
+    bindLightboxSwipe(backdrop, img, closeBtn);
   }
 
   async function handlePhotoFilesSelected(fileList) {
@@ -3601,7 +3705,7 @@
           • <strong>홈 화면 앱으로 쓰기</strong>: Safari 하단 공유 버튼 → <em>홈 화면에 추가</em><br/>
           • <strong>잠금 화면 바로 쓰기 (추후 제공 예정)</strong>: 단축어 앱의 <em>URL 열기</em>는 일반 Safari로 열려 홈 화면 앱의 기록과 연동되지 않습니다. 홈 화면 앱과 연동되는 빠른 쓰기 기능은 추후 업데이트로 제공될 예정입니다.
         </div>
-        <div class="sys-label" style="opacity:0.65; text-align:right;">오늘 한 장 · v44</div>
+        <div class="sys-label" style="opacity:0.65; text-align:right;">오늘 한 장 · v45</div>
       </section>
     `;
   }
@@ -4037,6 +4141,8 @@
           break;
         }
         case 'close-photo-lightbox': {
+          const lbBackdrop = document.querySelector('.photo-lightbox-backdrop');
+          if (lbBackdrop && lbBackdrop.dataset.justDragged === '1') break;
           state.lightboxPhotoId = null;
           renderPhotoLightbox();
           break;

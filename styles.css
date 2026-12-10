@@ -333,7 +333,12 @@ body.is-composing .scroll-top-row {
   line-height: 1.45;
   color: var(--ink);
   outline: none;
+  scrollbar-width: none;
   transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.composer-textarea::-webkit-scrollbar {
+  display: none;
 }
 
 .composer-attach-btn {
@@ -563,6 +568,8 @@ body.is-composing .scroll-top-row {
   align-items: center;
   justify-content: center;
   padding: 20px;
+  touch-action: none;
+  overscroll-behavior: contain;
   animation: memoryFadeIn 0.16s ease;
 }
 
@@ -590,6 +597,11 @@ body.is-composing .scroll-top-row {
   border-radius: 8px;
   object-fit: contain;
   box-shadow: 0 16px 44px rgba(0, 0, 0, 0.45);
+  will-change: transform;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-user-drag: none;
 }
 
 .composer-submit-btn {
