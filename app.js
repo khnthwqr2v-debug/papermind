@@ -80,13 +80,13 @@
     systemFontSize: 14,
     writingFontId: 'system-mono',
     writingFontSize: 14,
-    geminiModel: 'gemini-4-hydrogen'
+    geminiModel: 'gemini-3.5-flash-lite'
   };
 
   const GEMINI_MODELS = [
-    { id: 'gemini-4-hydrogen', label: 'Gemini 4 하이드로젠 (고성능)' },
-    { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash (추천 · 안정)' },
-    { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash (가벼움)' }
+    { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite (추천 · 빠르고 안정)' },
+    { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash (균형)' },
+    { id: 'gemini-4-hydrogen', label: 'Gemini 4 하이드로젠 (고성능)' }
   ];
 
   // MARK: - Utilities
@@ -399,14 +399,18 @@
     const apiKey = String(rawApiKey || '').trim().replace(/^["']|["']$/g, '');
     const candidates = [
       state.workingGeminiModel,
-      preferredModel || 'gemini-4-hydrogen',
+      preferredModel || 'gemini-3.5-flash-lite',
+      'gemini-3.5-flash-lite',
       'gemini-3.8-flash',
-      'gemini-2.5-flash'
+      'gemini-4-hydrogen'
     ].filter(Boolean);
     const modelsToTry = [...new Set(candidates)];
 
     const attemptErrors = [];
-    for (const modelId of modelsToTry) {
+    const triedSet = new Set();
+
+    async function tryModel(modelId) {
+      triedSet.add(modelId);
       const res = await fetch(
         `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelId)}:generateContent?key=${encodeURIComponent(apiKey)}`,
         {
@@ -438,7 +442,7 @@
         const rawText = extractJsonObject(answerText || fallbackText);
         if (!rawText) {
           attemptErrors.push(`${modelId}: 빈 응답`);
-          continue;
+          return null;
         }
         try {
           const parsed = JSON.parse(rawText);
@@ -446,7 +450,7 @@
           return { parsed, usedModel: modelId };
         } catch (parseErr) {
           attemptErrors.push(`${modelId}: JSON 오류(${parseErr.message})`);
-          continue;
+          return null;
         }
       }
 
@@ -464,7 +468,44 @@
       if (isInvalidKey || ![400, 403, 404, 429, 500, 503].includes(res.status)) {
         throw new Error(errDetail);
       }
+      return null;
     }
+
+    for (const modelId of modelsToTry) {
+      const ok = await tryModel(modelId);
+      if (ok) return ok;
+    }
+
+    // Auto-discover active generateContent models enabled for this API key
+    try {
+      const listRes = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`
+      );
+      if (listRes.ok) {
+        const listJson = await listRes.json();
+        const liveModels = (listJson?.models || [])
+          .filter((m) => Array.isArray(m?.supportedGenerationMethods) && m.supportedGenerationMethods.includes('generateContent'))
+          .map((m) => String(m.name || '').replace(/^models\//, ''))
+          .filter((id) =>
+            id.startsWith('gemini-') &&
+            !/(embedding|imagen|veo|tts|audio|robotics|computer-use|image)/i.test(id) &&
+            !triedSet.has(id)
+          )
+          .sort((a, b) => {
+            const score = (id) => (id.includes('flash-lite') ? 3 : id.includes('flash') ? 2 : 1);
+            return score(b) - score(a) || b.localeCompare(a);
+          })
+          .slice(0, 3);
+
+        for (const modelId of liveModels) {
+          const ok = await tryModel(modelId);
+          if (ok) return ok;
+        }
+      }
+    } catch {
+      // ignore discovery error and fall through to attemptErrors
+    }
+
     throw new Error(attemptErrors.join(' | ') || '연결 실패');
   }
 
@@ -830,6 +871,9 @@
       }
     } catch {
       state.settings = { ...DEFAULT_SETTINGS };
+    }
+    if (!GEMINI_MODELS.some((m) => m.id === state.settings.geminiModel)) {
+      state.settings.geminiModel = DEFAULT_SETTINGS.geminiModel;
     }
 
     state.geminiKey = safeGet(STORAGE_KEYS.geminiKey) || '';
@@ -3705,7 +3749,7 @@
           • <strong>홈 화면 앱으로 쓰기</strong>: Safari 하단 공유 버튼 → <em>홈 화면에 추가</em><br/>
           • <strong>잠금 화면 바로 쓰기 (추후 제공 예정)</strong>: 단축어 앱의 <em>URL 열기</em>는 일반 Safari로 열려 홈 화면 앱의 기록과 연동되지 않습니다. 홈 화면 앱과 연동되는 빠른 쓰기 기능은 추후 업데이트로 제공될 예정입니다.
         </div>
-        <div class="sys-label" style="opacity:0.65; text-align:right;">오늘 한 장 · v49</div>
+        <div class="sys-label" style="opacity:0.65; text-align:right;">오늘 한 장 · v50</div>
       </section>
     `;
   }
