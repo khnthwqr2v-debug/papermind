@@ -12,9 +12,9 @@
   --danger: #DC2626;
   --highlight: #E4E4E7;
 
-  --sys-font: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif;
+  --sys-font: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   --sys-size: 14px;
-  --write-font: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif;
+  --write-font: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   --write-size: 14px;
 
   --safe-top: env(safe-area-inset-top, 0px);

@@ -25,8 +25,13 @@
 
   const FONT_OPTIONS = [
     {
+      id: 'system-mono',
+      label: '시스템 기본 (Monospace)',
+      stack: 'ui-monospace, "SF Mono", Menlo, Consolas, monospace'
+    },
+    {
       id: 'system-sans',
-      label: '시스템 기본 (산세리프)',
+      label: '산세리프 (고딕)',
       stack: '-apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif'
     },
     {
@@ -58,11 +63,6 @@
       id: 'hahmlet',
       label: '함렛 (단정한 책 본문체)',
       stack: '"Hahmlet", "Noto Serif KR", serif'
-    },
-    {
-      id: 'system-mono',
-      label: '고정폭 (Monospace)',
-      stack: 'ui-monospace, "SF Mono", Menlo, Consolas, monospace'
     }
   ];
 
@@ -76,9 +76,9 @@
 
   const DEFAULT_SETTINGS = {
     themeId: 'warm-flat',
-    systemFontId: 'system-sans',
+    systemFontId: 'system-mono',
     systemFontSize: 14,
-    writingFontId: 'system-sans',
+    writingFontId: 'system-mono',
     writingFontSize: 14,
     geminiModel: 'gemini-4-hydrogen'
   };
@@ -3705,7 +3705,7 @@
           • <strong>홈 화면 앱으로 쓰기</strong>: Safari 하단 공유 버튼 → <em>홈 화면에 추가</em><br/>
           • <strong>잠금 화면 바로 쓰기 (추후 제공 예정)</strong>: 단축어 앱의 <em>URL 열기</em>는 일반 Safari로 열려 홈 화면 앱의 기록과 연동되지 않습니다. 홈 화면 앱과 연동되는 빠른 쓰기 기능은 추후 업데이트로 제공될 예정입니다.
         </div>
-        <div class="sys-label" style="opacity:0.65; text-align:right;">오늘 한 장 · v45</div>
+        <div class="sys-label" style="opacity:0.65; text-align:right;">오늘 한 장 · v46</div>
       </section>
     `;
   }
