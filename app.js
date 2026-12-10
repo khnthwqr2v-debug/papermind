@@ -2143,11 +2143,11 @@
             ? `
               <div class="composer-attach-menu edit-attach-menu" role="menu">
                 <button type="button" class="composer-attach-item" data-action="pick-edit-memo-photo" data-memo-id="${escapeHtml(entry.id)}" role="menuitem">
-                  <svg class="attach-item-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.5"/><path d="M21 16l-5-5L5 19"/></svg>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>
                   <span>사진 추가</span>
                 </button>
                 <button type="button" class="composer-attach-item" data-action="add-edit-memo-link" data-memo-id="${escapeHtml(entry.id)}" role="menuitem">
-                  <svg class="attach-item-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.07 0l2.12-2.12a5 5 0 0 0-7.07-7.07L10.9 5"/><path d="M14 11a5 5 0 0 0-7.07 0L4.81 13.1a5 5 0 0 0 7.07 7.07L13.1 19"/></svg>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
                   <span>링크 추가</span>
                 </button>
               </div>
@@ -3396,29 +3396,64 @@
     renderPhotoLightbox();
   }
 
+  function syncLightboxControls(animated = true) {
+    const slot = document.getElementById('photo-lightbox-slot');
+    if (!slot) return;
+    const track = slot.querySelector('.photo-lightbox-track');
+    const counterEl = slot.querySelector('.photo-lightbox-counter');
+    const prevBtn = slot.querySelector('.photo-lightbox-nav.is-prev');
+    const nextBtn = slot.querySelector('.photo-lightbox-nav.is-next');
+    const total = state.lightboxPhotoIds.length;
+
+    if (track) {
+      track.style.transition = animated
+        ? 'transform 0.28s cubic-bezier(0.22, 1, 0.36, 1)'
+        : 'none';
+      track.style.transform = `translate3d(${-state.lightboxIndex * 100}%, 0, 0)`;
+    }
+    if (counterEl) {
+      counterEl.textContent = `${state.lightboxIndex + 1} / ${total}`;
+    }
+    if (prevBtn) {
+      prevBtn.classList.toggle('is-hidden', state.lightboxIndex <= 0);
+    }
+    if (nextBtn) {
+      nextBtn.classList.toggle('is-hidden', state.lightboxIndex >= total - 1);
+    }
+  }
+
   function stepLightboxPhoto(delta) {
     if (!state.lightboxPhotoIds || state.lightboxPhotoIds.length <= 1) return;
     const nextIdx = state.lightboxIndex + delta;
     if (nextIdx < 0 || nextIdx >= state.lightboxPhotoIds.length) return;
     state.lightboxIndex = nextIdx;
     state.lightboxPhotoId = state.lightboxPhotoIds[nextIdx];
-    renderPhotoLightbox();
+    syncLightboxControls(true);
   }
 
-  function bindLightboxSwipe(backdrop, img, closeBtn, counterEl) {
-    if (!backdrop || !img) return;
+  function bindLightboxSwipe(backdrop, track, closeBtn, counterEl) {
+    if (!backdrop || !track) return;
     let startX = 0;
     let startY = 0;
     let startTime = 0;
     let mode = ''; // 'vertical' | 'horizontal' | 'locked'
     let currentDx = 0;
     let currentDy = 0;
+    let activeImg = null;
     const hasMultiple = state.lightboxPhotoIds && state.lightboxPhotoIds.length > 1;
 
-    const resetVisual = () => {
-      img.style.transition = 'transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease';
-      img.style.transform = 'translate3d(0, 0, 0) scale(1)';
-      img.style.opacity = '1';
+    const getActiveImg = () => {
+      const slides = track.querySelectorAll('.photo-lightbox-slide');
+      const slide = slides[state.lightboxIndex];
+      return slide ? slide.querySelector('.photo-lightbox-img') : null;
+    };
+
+    const resetVertical = () => {
+      if (activeImg) {
+        activeImg.style.transition = 'transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease';
+        activeImg.style.transform = 'translate3d(0, 0, 0) scale(1)';
+        activeImg.style.opacity = '1';
+      }
       backdrop.style.transition = 'background-color 0.24s ease';
       backdrop.style.backgroundColor = 'rgba(14, 14, 15, 0.86)';
       if (closeBtn) {
@@ -3441,6 +3476,7 @@
       mode = '';
       currentDx = 0;
       currentDy = 0;
+      activeImg = getActiveImg();
       delete backdrop.dataset.justDragged;
     }, { passive: true });
 
@@ -3460,15 +3496,15 @@
         }
       }
 
-      if (mode === 'vertical') {
+      if (mode === 'vertical' && activeImg) {
         e.preventDefault();
         currentDy = Math.max(0, dy);
         const progress = Math.min(1, currentDy / 320);
         const scale = Math.max(0.84, 1 - progress * 0.16);
         const alpha = Math.max(0.12, 0.86 * (1 - progress * 0.9));
 
-        img.style.transition = 'none';
-        img.style.transform = `translate3d(0, ${currentDy}px, 0) scale(${scale})`;
+        activeImg.style.transition = 'none';
+        activeImg.style.transform = `translate3d(0, ${currentDy}px, 0) scale(${scale})`;
         backdrop.style.transition = 'none';
         backdrop.style.backgroundColor = `rgba(14, 14, 15, ${alpha.toFixed(3)})`;
         const fade = String(Math.max(0, 1 - progress * 2.2));
@@ -3485,8 +3521,10 @@
         const atStart = state.lightboxIndex <= 0 && dx > 0;
         const atEnd = state.lightboxIndex >= state.lightboxPhotoIds.length - 1 && dx < 0;
         currentDx = (atStart || atEnd) ? dx * 0.28 : dx;
-        img.style.transition = 'none';
-        img.style.transform = `translate3d(${currentDx}px, 0, 0)`;
+        const vw = backdrop.clientWidth || window.innerWidth || 390;
+        const offsetPx = -state.lightboxIndex * vw + currentDx;
+        track.style.transition = 'none';
+        track.style.transform = `translate3d(${offsetPx}px, 0, 0)`;
       }
     }, { passive: false });
 
@@ -3501,10 +3539,10 @@
       if (activeMode === 'vertical') {
         const velocity = currentDy / dt;
         const shouldClose = currentDy >= 88 || (currentDy >= 32 && velocity >= 0.45);
-        if (shouldClose) {
-          img.style.transition = 'transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease';
-          img.style.transform = 'translate3d(0, 100vh, 0) scale(0.82)';
-          img.style.opacity = '0';
+        if (shouldClose && activeImg) {
+          activeImg.style.transition = 'transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease';
+          activeImg.style.transform = 'translate3d(0, 100vh, 0) scale(0.82)';
+          activeImg.style.opacity = '0';
           backdrop.style.transition = 'background-color 0.2s ease';
           backdrop.style.backgroundColor = 'rgba(14, 14, 15, 0)';
           if (closeBtn) {
@@ -3517,21 +3555,18 @@
           }
           setTimeout(closeLightbox, 190);
         } else {
-          resetVisual();
+          resetVertical();
         }
       } else if (activeMode === 'horizontal') {
+        const vw = backdrop.clientWidth || window.innerWidth || 390;
         const velocity = Math.abs(currentDx) / dt;
         const canNext = currentDx < 0 && state.lightboxIndex < state.lightboxPhotoIds.length - 1;
         const canPrev = currentDx > 0 && state.lightboxIndex > 0;
-        const shouldStep = Math.abs(currentDx) >= 56 || (Math.abs(currentDx) >= 24 && velocity >= 0.42);
+        const shouldStep = Math.abs(currentDx) >= Math.min(80, vw * 0.22) || (Math.abs(currentDx) >= 24 && velocity >= 0.38);
         if (shouldStep && (canNext || canPrev)) {
-          const dir = canNext ? -1 : 1;
-          img.style.transition = 'transform 0.15s ease-out, opacity 0.15s ease-out';
-          img.style.transform = `translate3d(${dir * 120}px, 0, 0)`;
-          img.style.opacity = '0';
-          setTimeout(() => stepLightboxPhoto(canNext ? 1 : -1), 130);
+          stepLightboxPhoto(canNext ? 1 : -1);
         } else {
-          resetVisual();
+          syncLightboxControls(true);
         }
       }
     };
@@ -3547,42 +3582,56 @@
       slot.innerHTML = '';
       return;
     }
-    const src = PhotoStore.get(state.lightboxPhotoId);
-    if (!src) {
+    const validIds = (state.lightboxPhotoIds || []).filter((id) => Boolean(PhotoStore.get(id)));
+    if (validIds.length === 0) {
       state.lightboxPhotoId = null;
       state.lightboxPhotoIds = [];
       state.lightboxIndex = 0;
       slot.innerHTML = '';
       return;
     }
-    const total = state.lightboxPhotoIds.length;
+    state.lightboxPhotoIds = validIds;
+    if (state.lightboxIndex < 0 || state.lightboxIndex >= validIds.length) {
+      state.lightboxIndex = Math.max(0, validIds.indexOf(state.lightboxPhotoId));
+    }
+    state.lightboxPhotoId = validIds[state.lightboxIndex];
+
+    const total = validIds.length;
     const hasMulti = total > 1;
-    const canPrev = hasMulti && state.lightboxIndex > 0;
-    const canNext = hasMulti && state.lightboxIndex < total - 1;
     const counterHtml = hasMulti
       ? `<div class="photo-lightbox-counter" aria-live="polite">${state.lightboxIndex + 1} / ${total}</div>`
       : '';
-    const prevBtnHtml = canPrev
-      ? `<button type="button" class="photo-lightbox-nav is-prev" data-action="lightbox-prev" aria-label="이전 사진">‹</button>`
+    const prevBtnHtml = hasMulti
+      ? `<button type="button" class="photo-lightbox-nav is-prev${state.lightboxIndex <= 0 ? ' is-hidden' : ''}" data-action="lightbox-prev" aria-label="이전 사진">‹</button>`
       : '';
-    const nextBtnHtml = canNext
-      ? `<button type="button" class="photo-lightbox-nav is-next" data-action="lightbox-next" aria-label="다음 사진">›</button>`
+    const nextBtnHtml = hasMulti
+      ? `<button type="button" class="photo-lightbox-nav is-next${state.lightboxIndex >= total - 1 ? ' is-hidden' : ''}" data-action="lightbox-next" aria-label="다음 사진">›</button>`
       : '';
+    const slidesHtml = validIds
+      .map((id) => {
+        const src = PhotoStore.get(id);
+        return `<div class="photo-lightbox-slide"><img src="${src}" alt="첨부 사진 원본" class="photo-lightbox-img" draggable="false" /></div>`;
+      })
+      .join('');
 
     slot.innerHTML = `
       <div class="photo-lightbox-backdrop" data-action="close-photo-lightbox" role="dialog" aria-modal="true" aria-label="사진 크게 보기">
         ${counterHtml}
         <button type="button" class="photo-lightbox-close" data-action="close-photo-lightbox" aria-label="닫기">×</button>
         ${prevBtnHtml}
-        <img src="${src}" alt="첨부 사진 원본" class="photo-lightbox-img" draggable="false" />
+        <div class="photo-lightbox-viewport">
+          <div class="photo-lightbox-track" style="transform: translate3d(${-state.lightboxIndex * 100}%, 0, 0);">
+            ${slidesHtml}
+          </div>
+        </div>
         ${nextBtnHtml}
       </div>
     `;
     const backdrop = slot.querySelector('.photo-lightbox-backdrop');
-    const img = slot.querySelector('.photo-lightbox-img');
+    const track = slot.querySelector('.photo-lightbox-track');
     const closeBtn = slot.querySelector('.photo-lightbox-close');
     const counterEl = slot.querySelector('.photo-lightbox-counter');
-    bindLightboxSwipe(backdrop, img, closeBtn, counterEl);
+    bindLightboxSwipe(backdrop, track, closeBtn, counterEl);
   }
 
   async function handlePhotoFilesSelected(fileList) {
@@ -3891,7 +3940,7 @@
           • <strong>홈 화면 앱으로 쓰기</strong>: Safari 하단 공유 버튼 → <em>홈 화면에 추가</em><br/>
           • <strong>잠금 화면 바로 쓰기 (추후 제공 예정)</strong>: 단축어 앱의 <em>URL 열기</em>는 일반 Safari로 열려 홈 화면 앱의 기록과 연동되지 않습니다. 홈 화면 앱과 연동되는 빠른 쓰기 기능은 추후 업데이트로 제공될 예정입니다.
         </div>
-        <div class="sys-label" style="opacity:0.65; text-align:right;">오늘 한 장 · v51</div>
+        <div class="sys-label" style="opacity:0.65; text-align:right;">오늘 한 장 · v52</div>
       </section>
     `;
   }
