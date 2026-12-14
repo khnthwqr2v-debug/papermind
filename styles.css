@@ -1490,6 +1490,8 @@ body.is-composing .scroll-top-row {
 .cal-day {
   border: none;
   background: transparent;
+  padding: 0;
+  margin: 0;
   height: 38px;
   border-radius: 10px;
   display: flex;
@@ -1504,6 +1506,14 @@ body.is-composing .scroll-top-row {
   color: var(--ink);
 }
 
+.cal-day.in-draft-range {
+  background-color: var(--accent-soft);
+}
+
+.cal-day.is-range-pickable:hover {
+  background-color: var(--accent-soft);
+}
+
 .cal-span-slot {
   display: flex;
   align-items: center;
@@ -1515,13 +1525,17 @@ body.is-composing .scroll-top-row {
 .cal-span-bar {
   display: block;
   flex: 1;
-  height: 2.5px;
+  height: 3px;
   background-color: var(--accent);
-  opacity: 0.78;
+  opacity: 0.82;
+}
+
+.cal-span-bar.is-draft {
+  opacity: 0.52;
 }
 
 .cal-span-bar.is-start {
-  margin-left: 8px;
+  margin-left: 10px;
   margin-right: -3px;
   border-radius: 999px 0 0 999px;
 }
@@ -1534,13 +1548,13 @@ body.is-composing .scroll-top-row {
 
 .cal-span-bar.is-end {
   margin-left: -3px;
-  margin-right: 8px;
+  margin-right: 10px;
   border-radius: 0 999px 999px 0;
 }
 
 .cal-span-bar.is-solo {
-  margin-left: 8px;
-  margin-right: 8px;
+  margin-left: 10px;
+  margin-right: 10px;
   border-radius: 999px;
 }
 

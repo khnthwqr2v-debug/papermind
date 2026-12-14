@@ -2539,7 +2539,7 @@
     const rangePickerHtml = state.rangePickerOpen
       ? `
         <div class="range-picker-bar">
-          <span class="range-picker-label">종료일</span>
+          <span class="range-picker-label">${isAllTab ? '달력에서 종료일 선택' : '종료일'}</span>
           <input type="date" id="composer-end-date-input" class="range-date-input" value="${escapeHtml(activeEndKey)}" min="${minEndKey}" />
           <div class="range-quick-group">
             <button type="button" class="range-quick-btn" data-action="set-quick-range" data-days="1">+1일</button>
@@ -2706,6 +2706,20 @@
         else spanPosClass = 'is-solo';
       }
 
+      // Preview span when user has selected a draft multi-day range on the calendar
+      const draftStartKey = state.selectedDayKey || todayKey;
+      const draftEndKey = state.draftEndDayKey && state.draftEndDayKey > draftStartKey ? state.draftEndDayKey : null;
+      const inDraftRange = Boolean(draftEndKey && key >= draftStartKey && key <= draftEndKey);
+      let draftSpanPosClass = '';
+      if (inDraftRange) {
+        const cL = key > draftStartKey && col > 0 && d > 1;
+        const cR = key < draftEndKey && col < 6 && d < daysInMonth;
+        if (cL && cR) draftSpanPosClass = 'is-mid';
+        else if (cR) draftSpanPosClass = 'is-start';
+        else if (cL) draftSpanPosClass = 'is-end';
+        else draftSpanPosClass = 'is-solo';
+      }
+
       if (isScheduleMode) {
         const labels = scheduleLabelsByDay.get(key) || [];
         let scheduleContentHtml = '';
@@ -2745,13 +2759,16 @@
       } else {
         const indicatorHtml = primarySpan
           ? `<span class="cal-span-slot"><span class="cal-span-bar ${spanPosClass}"></span></span>`
-          : isPrio
-            ? '<span class="cal-dot is-priority"></span>'
-            : hasRec
-              ? '<span class="cal-dot is-subtle"></span>'
-              : '<span style="height:6px;"></span>';
+          : inDraftRange
+            ? `<span class="cal-span-slot"><span class="cal-span-bar is-draft ${draftSpanPosClass}"></span></span>`
+            : isPrio
+              ? '<span class="cal-dot is-priority"></span>'
+              : hasRec
+                ? '<span class="cal-dot is-subtle"></span>'
+                : '<span style="height:6px;"></span>';
+        const isRangePickable = state.rangePickerOpen && key > draftStartKey;
         cellsHtml += `
-          <button type="button" class="cal-day ${isSel ? 'selected' : ''} ${isT ? 'today' : ''}" data-action="select-day" data-day-key="${key}">
+          <button type="button" class="cal-day ${isSel ? 'selected' : ''} ${isT ? 'today' : ''} ${inDraftRange && !isSel ? 'in-draft-range' : ''} ${isRangePickable ? 'is-range-pickable' : ''}" data-action="select-day" data-day-key="${key}">
             <span>${d}</span>
             ${indicatorHtml}
           </button>
@@ -4229,7 +4246,7 @@
           • <strong>홈 화면 앱으로 쓰기</strong>: Safari 하단 공유 버튼 → <em>홈 화면에 추가</em><br/>
           • <strong>잠금 화면 바로 쓰기 (추후 제공 예정)</strong>: 단축어 앱의 <em>URL 열기</em>는 일반 Safari로 열려 홈 화면 앱의 기록과 연동되지 않습니다. 홈 화면 앱과 연동되는 빠른 쓰기 기능은 추후 업데이트로 제공될 예정입니다.
         </div>
-        <div class="sys-label" style="opacity:0.65; text-align:right;">오늘 한 장 · v55</div>
+        <div class="sys-label" style="opacity:0.65; text-align:right;">오늘 한 장 · v56</div>
       </section>
     `;
   }
@@ -4948,7 +4965,34 @@
           break;
         }
         case 'select-day': {
-          state.selectedDayKey = target.dataset.dayKey;
+          const clickedKey = target.dataset.dayKey;
+          if (!clickedKey) break;
+
+          // If user is currently picking an end date on the calendar, apply it directly!
+          if (state.rangePickerOpen && state.activeTab === 'all') {
+            const startKey = state.selectedDayKey || toDayKey(new Date());
+            if (clickedKey > startKey) {
+              state.draftEndDayKey = clickedKey;
+              state.rangePickerOpen = false;
+              render();
+              showToast(`${formatDayRangeBadge(startKey, clickedKey)} 기간을 선택했어요.`);
+              break;
+            } else if (clickedKey < startKey) {
+              state.selectedDayKey = clickedKey;
+              state.draftEndDayKey = startKey;
+              state.rangePickerOpen = false;
+              render();
+              showToast(`${formatDayRangeBadge(clickedKey, startKey)} 기간을 선택했어요.`);
+              break;
+            } else {
+              state.draftEndDayKey = null;
+              state.rangePickerOpen = false;
+              render();
+              break;
+            }
+          }
+
+          state.selectedDayKey = clickedKey;
           const selDate = parseDayKey(state.selectedDayKey);
           state.calendarMonth = new Date(selDate.getFullYear(), selDate.getMonth(), 1);
           state.editingMemoID = null;
