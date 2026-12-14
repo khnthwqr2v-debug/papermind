@@ -1492,13 +1492,13 @@ body.is-composing .scroll-top-row {
   background: transparent;
   padding: 0;
   margin: 0;
-  height: 38px;
+  height: 40px;
   border-radius: 10px;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 2px;
+  gap: 3px;
   cursor: pointer;
   overflow: visible;
   position: relative;
@@ -1506,11 +1506,19 @@ body.is-composing .scroll-top-row {
   color: var(--ink);
 }
 
-.cal-day.in-draft-range {
-  background-color: var(--accent-soft);
+.cal-day:not(.is-schedule-cell) .cal-day-num {
+  width: 26px;
+  height: 26px;
+  font-size: 13px;
 }
 
-.cal-day.is-range-pickable:hover {
+.cal-day.in-draft-range .cal-day-num {
+  background-color: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.cal-day.is-range-pickable:hover .cal-day-num {
   background-color: var(--accent-soft);
 }
 
@@ -1558,11 +1566,6 @@ body.is-composing .scroll-top-row {
   border-radius: 999px;
 }
 
-.cal-day.selected .cal-span-bar {
-  background-color: #FFFFFF;
-  opacity: 0.95;
-}
-
 .cal-sched-chip.is-span-chip.is-start {
   border-radius: 4px 0 0 4px;
 }
@@ -1601,12 +1604,17 @@ body.is-composing .scroll-top-row {
   color: #FFFFFF;
 }
 
-.cal-day.today {
+.cal-day.today .cal-day-num {
   font-weight: 700;
   color: var(--accent);
 }
 
 .cal-day.selected {
+  background-color: transparent;
+  color: var(--ink);
+}
+
+.cal-day.selected .cal-day-num {
   background-color: var(--accent);
   color: #FFFFFF;
   font-weight: 700;
@@ -1629,12 +1637,6 @@ body.is-composing .scroll-top-row {
   width: 4.5px;
   height: 4.5px;
   background-color: rgba(115, 110, 102, 0.42);
-}
-
-.cal-day.selected .cal-dot,
-.cal-day.selected .cal-dot.is-priority,
-.cal-day.selected .cal-dot.is-subtle {
-  background-color: #FFFFFF;
 }
 
 /* Upcoming Schedules Strip & Date Inline Composer */

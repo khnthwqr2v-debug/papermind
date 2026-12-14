@@ -2769,7 +2769,7 @@
         const isRangePickable = state.rangePickerOpen && key > draftStartKey;
         cellsHtml += `
           <button type="button" class="cal-day ${isSel ? 'selected' : ''} ${isT ? 'today' : ''} ${inDraftRange && !isSel ? 'in-draft-range' : ''} ${isRangePickable ? 'is-range-pickable' : ''}" data-action="select-day" data-day-key="${key}">
-            <span>${d}</span>
+            <span class="cal-day-num">${d}</span>
             ${indicatorHtml}
           </button>
         `;
@@ -4246,7 +4246,7 @@
           • <strong>홈 화면 앱으로 쓰기</strong>: Safari 하단 공유 버튼 → <em>홈 화면에 추가</em><br/>
           • <strong>잠금 화면 바로 쓰기 (추후 제공 예정)</strong>: 단축어 앱의 <em>URL 열기</em>는 일반 Safari로 열려 홈 화면 앱의 기록과 연동되지 않습니다. 홈 화면 앱과 연동되는 빠른 쓰기 기능은 추후 업데이트로 제공될 예정입니다.
         </div>
-        <div class="sys-label" style="opacity:0.65; text-align:right;">오늘 한 장 · v56</div>
+        <div class="sys-label" style="opacity:0.65; text-align:right;">오늘 한 장 · v57</div>
       </section>
     `;
   }
