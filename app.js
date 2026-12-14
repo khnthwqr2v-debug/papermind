@@ -136,6 +136,115 @@
     return Math.floor((d2.getTime() - d1.getTime()) / (1000 * 60 * 60 * 24));
   }
 
+  function addDaysToDayKey(dayKey, days) {
+    const d = parseDayKey(dayKey);
+    d.setDate(d.getDate() + days);
+    return toDayKey(d);
+  }
+
+  function getMemoDaySpan(memo) {
+    const startKey = toDayKey(memo.createdAt);
+    const endKey = memo.endDayKey && typeof memo.endDayKey === 'string' && memo.endDayKey > startKey
+      ? memo.endDayKey
+      : startKey;
+    return { startKey, endKey };
+  }
+
+  function memoCoversDay(memo, dayKey) {
+    const { startKey, endKey } = getMemoDaySpan(memo);
+    return dayKey >= startKey && dayKey <= endKey;
+  }
+
+  function formatDayRangeBadge(startKey, endKey) {
+    if (!startKey || !endKey || endKey <= startKey) return '';
+    const s = parseDayKey(startKey);
+    const e = parseDayKey(endKey);
+    const sm = s.getMonth() + 1;
+    const sd = s.getDate();
+    const em = e.getMonth() + 1;
+    const ed = e.getDate();
+    if (s.getFullYear() === e.getFullYear() && sm === em) {
+      return `${sm}/${sd} ~ ${ed}`;
+    }
+    return `${sm}/${sd} ~ ${em}/${ed}`;
+  }
+
+  function isValidCalendarDate(year, month1, day) {
+    if (!Number.isInteger(year) || !Number.isInteger(month1) || !Number.isInteger(day)) return false;
+    if (month1 < 1 || month1 > 12 || day < 1 || day > 31) return false;
+    const d = new Date(year, month1 - 1, day);
+    return d.getFullYear() === year && d.getMonth() === month1 - 1 && d.getDate() === day;
+  }
+
+  function parseDateRangeFromText(text, contextDate = new Date()) {
+    const raw = String(text || '').trim();
+    if (!raw) return null;
+    const base = contextDate instanceof Date ? contextDate : new Date(contextDate);
+    const baseYear = base.getFullYear();
+    const baseMonth = base.getMonth() + 1;
+
+    const buildSpan = (sy, sm, sd, ey, em, ed) => {
+      if (!isValidCalendarDate(sy, sm, sd) || !isValidCalendarDate(ey, em, ed)) return null;
+      const startKey = `${sy}-${String(sm).padStart(2, '0')}-${String(sd).padStart(2, '0')}`;
+      const endKey = `${ey}-${String(em).padStart(2, '0')}-${String(ed).padStart(2, '0')}`;
+      if (endKey <= startKey) return null;
+      const spanDays = daysBetween(parseDayKey(startKey), parseDayKey(endKey));
+      if (spanDays < 1 || spanDays > 90) return null;
+      return { startKey, endKey };
+    };
+
+    // 1) Explicit month/day ~ month/day: "12/18~12/20", "12.18 - 1.3", "12월 18일 ~ 1월 3일"
+    const m1 = raw.match(/(?:^|[\s(])(\d{1,2})\s*(?:[/.]|월\s*)(\d{1,2})\s*일?\s*(?:~|-|–|—|부터)\s*(\d{1,2})\s*(?:[/.]|월\s*)(\d{1,2})\s*일?(?:까지)?(?=$|[\s),.!?:])/);
+    if (m1) {
+      const sm = Number(m1[1]), sd = Number(m1[2]), em = Number(m1[3]), ed = Number(m1[4]);
+      const sy = baseYear;
+      const ey = em < sm ? baseYear + 1 : baseYear;
+      const res = buildSpan(sy, sm, sd, ey, em, ed);
+      if (res) return res;
+    }
+
+    // 2) Explicit start month/day ~ end day: "12/18~20", "12/21-17", "12월 18일~20일"
+    const m2 = raw.match(/(?:^|[\s(])(\d{1,2})\s*(?:[/.]|월\s*)(\d{1,2})\s*일?\s*(?:~|-|–|—|부터)\s*(\d{1,2})\s*일?(?:까지)?(?=$|[\s),.!?:])/);
+    if (m2) {
+      const sm = Number(m2[1]), sd = Number(m2[2]), ed = Number(m2[3]);
+      if (ed > sd) {
+        const res = buildSpan(baseYear, sm, sd, baseYear, sm, ed);
+        if (res) return res;
+      } else if (ed < sd) {
+        // Handle month-crossing like "12/28~2" (next month) or reversed range like "12/21-17" -> 12/17~12/21
+        if (sd >= 20 && ed <= 12) {
+          const nextM = sm === 12 ? 1 : sm + 1;
+          const nextY = sm === 12 ? baseYear + 1 : baseYear;
+          const res = buildSpan(baseYear, sm, sd, nextY, nextM, ed);
+          if (res) return res;
+        } else {
+          const res = buildSpan(baseYear, sm, ed, baseYear, sm, sd);
+          if (res) return res;
+        }
+      }
+    }
+
+    // 3) Day ~ Day in current context month: "12~15 워크샵", "12일~15일 출장", "28~2일 여행"
+    // Exclude time/price/unit suffixes (시, 분, 초, 명, 개, 원, 만, 천, %, km, cm, kg, 시간, 층, 번)
+    const m3 = raw.match(/(?:^|[\s(])(\d{1,2})\s*(일)?\s*(?:~|-|–|—|부터)\s*(\d{1,2})\s*(일)?(?:까지)?(?![0-9.:/시분초명개원만천%층번]|시간|km|cm|kg|ml|mg|pt|px)(?=$|[\s),.!?:])/i);
+    if (m3) {
+      const sd = Number(m3[1]), ed = Number(m3[3]);
+      if (sd >= 1 && sd <= 31 && ed >= 1 && ed <= 31 && sd !== ed) {
+        if (ed > sd) {
+          const res = buildSpan(baseYear, baseMonth, sd, baseYear, baseMonth, ed);
+          if (res) return res;
+        } else if (sd >= 20 && ed <= 12) {
+          const nextM = baseMonth === 12 ? 1 : baseMonth + 1;
+          const nextY = baseMonth === 12 ? baseYear + 1 : baseYear;
+          const res = buildSpan(baseYear, baseMonth, sd, nextY, nextM, ed);
+          if (res) return res;
+        }
+      }
+    }
+
+    return null;
+  }
+
   function formatKoreanDate(dateInput, includeYear = false) {
     const d = new Date(dateInput);
     const weekdays = ['일', '월', '화', '수', '목', '금', '토'];
@@ -633,8 +742,11 @@
     dateDraftText: '',
     draftPhotos: [],
     draftLinks: [],
+    draftEndDayKey: null,
+    rangePickerOpen: false,
     attachMenuOpen: false,
     editAttachMenuOpen: false,
+    editRangePickerOpen: false,
     photoPickTarget: 'composer',
     lightboxPhotoId: null,
     lightboxPhotoIds: [],
@@ -933,11 +1045,17 @@
 
     const fallbackCat = MemoClassifier.classify(content, checklists);
     const cat = !m.migratedV2 ? fallbackCat : (m.internalCategory || m.aiCategory || fallbackCat);
+    const createdAtIso = m.createdAt || new Date().toISOString();
+    const startKey = toDayKey(createdAtIso);
+    const rawEndKey = typeof m.endDayKey === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(m.endDayKey) && m.endDayKey > startKey
+      ? m.endDayKey
+      : null;
     return {
       id: m.id || generateId(),
       content,
-      createdAt: m.createdAt || new Date().toISOString(),
-      lastViewedAt: m.lastViewedAt || m.createdAt || new Date().toISOString(),
+      createdAt: createdAtIso,
+      endDayKey: rawEndKey,
+      lastViewedAt: m.lastViewedAt || createdAtIso,
       aiCategory: !m.migratedV2 ? fallbackCat : (m.aiCategory || cat),
       internalCategory: cat,
       categorySource: m.categorySource || 'local',
@@ -1368,10 +1486,37 @@
     const attachedLinks = state.draftLinks.map((l) => ({ ...l }));
     if (!cleaned && attachedPhotos.length === 0 && attachedLinks.length === 0) return;
 
-    const now = customDate ? new Date(customDate) : new Date();
-    const todayKey = toDayKey(new Date());
-    const targetDayKey = toDayKey(now);
-    const isFutureSchedule = Boolean(customDate && targetDayKey > todayKey);
+    const realNow = new Date();
+    let now = customDate ? new Date(customDate) : new Date(realNow);
+    const todayKey = toDayKey(realNow);
+    let targetDayKey = toDayKey(now);
+    let endDayKey = state.draftEndDayKey && state.draftEndDayKey > targetDayKey ? state.draftEndDayKey : null;
+
+    // Auto-detect natural-language date range when manual endDayKey is not set
+    let autoDetectedRange = null;
+    if (!endDayKey && cleaned) {
+      const contextDate = customDate
+        ? now
+        : (state.activeTab === 'all' ? state.calendarMonth : realNow);
+      const parsedRange = parseDateRangeFromText(cleaned, contextDate);
+      if (parsedRange) {
+        autoDetectedRange = parsedRange;
+        const startObj = parseDayKey(parsedRange.startKey);
+        now = new Date(
+          startObj.getFullYear(),
+          startObj.getMonth(),
+          startObj.getDate(),
+          realNow.getHours(),
+          realNow.getMinutes(),
+          realNow.getSeconds()
+        );
+        targetDayKey = parsedRange.startKey;
+        endDayKey = parsedRange.endKey;
+      }
+    }
+
+    const isMultiDay = Boolean(endDayKey && endDayKey > targetDayKey);
+    const isFutureSchedule = Boolean((customDate && targetDayKey > todayKey) || isMultiDay || targetDayKey > todayKey);
 
     const ignoredSet = new Set(state.ignoredTodoPhrases);
     let checklists = cleaned ? ActionParser.extractChecklists(cleaned, ignoredSet) : [];
@@ -1398,6 +1543,7 @@
       id: memoId,
       content: cleaned,
       createdAt: now.toISOString(),
+      endDayKey,
       lastViewedAt: now.toISOString(),
       aiCategory: category,
       internalCategory: category,
@@ -1413,7 +1559,14 @@
     else state.draftText = '';
     state.draftPhotos = [];
     state.draftLinks = [];
+    state.draftEndDayKey = null;
+    state.rangePickerOpen = false;
     state.attachMenuOpen = false;
+    if (autoDetectedRange && state.activeTab === 'all') {
+      state.selectedDayKey = autoDetectedRange.startKey;
+      const startObj = parseDayKey(autoDetectedRange.startKey);
+      state.calendarMonth = new Date(startObj.getFullYear(), startObj.getMonth(), 1);
+    }
     document.body.classList.remove('is-composing');
     document.documentElement.style.removeProperty('--app-height');
     if (document.activeElement && typeof document.activeElement.blur === 'function') {
@@ -1421,7 +1574,9 @@
     }
     saveMemos();
     render();
-    if (state.activeTab === 'today') {
+    if (isMultiDay) {
+      showToast(`${formatDayRangeBadge(targetDayKey, endDayKey)} 연속 일정을 기록했어요.`);
+    } else if (state.activeTab === 'today') {
       const mainEl = document.getElementById('main-content');
       if (mainEl) {
         mainEl.scrollTo({ top: mainEl.scrollHeight, behavior: 'smooth' });
@@ -1461,8 +1616,10 @@
     const todayKey = toDayKey(new Date());
     return state.memos
       .filter((m) => {
-        const key = toDayKey(m.createdAt);
-        if (key <= todayKey) return false;
+        const { startKey, endKey } = getMemoDaySpan(m);
+        const isMulti = endKey > startKey;
+        const isOngoingOrFuture = endKey >= todayKey && (startKey > todayKey || isMulti);
+        if (!isOngoingOrFuture) return false;
         if (m.checklistItems.length > 0 && m.checklistItems.every((c) => c.isCompleted)) return false;
         return true;
       })
@@ -1477,6 +1634,7 @@
     const hasAttachments = (memo.photos && memo.photos.length > 0) || (memo.links && memo.links.length > 0);
     if (!cleaned && !hasAttachments) return;
     state.editAttachMenuOpen = false;
+    state.editRangePickerOpen = false;
 
     const ignoredSet = new Set(state.ignoredTodoPhrases);
     const prevMap = new Map(memo.checklistItems.map((i) => [i.title, i.isCompleted]));
@@ -2154,6 +2312,25 @@
             `
             : '';
 
+          const editStartKey = toDayKey(entry.createdAt);
+          const editEndKey = entry.endDayKey && entry.endDayKey > editStartKey ? entry.endDayKey : '';
+          const editRangeLabel = editEndKey ? formatDayRangeBadge(editStartKey, editEndKey) : '';
+          const editMinEnd = addDaysToDayKey(editStartKey, 1);
+          const editRangeBarHtml = state.editRangePickerOpen
+            ? `
+              <div class="range-picker-bar is-inline-edit">
+                <span class="range-picker-label">종료일</span>
+                <input type="date" id="edit-end-date-input" class="range-date-input" value="${escapeHtml(editEndKey)}" min="${editMinEnd}" data-memo-id="${escapeHtml(entry.id)}" />
+                <div class="range-quick-group">
+                  <button type="button" class="range-quick-btn" data-action="set-edit-quick-range" data-memo-id="${escapeHtml(entry.id)}" data-days="1">+1일</button>
+                  <button type="button" class="range-quick-btn" data-action="set-edit-quick-range" data-memo-id="${escapeHtml(entry.id)}" data-days="2">+2일</button>
+                  <button type="button" class="range-quick-btn" data-action="set-edit-quick-range" data-memo-id="${escapeHtml(entry.id)}" data-days="3">+3일</button>
+                  ${editEndKey ? `<button type="button" class="range-quick-btn is-clear" data-action="clear-edit-range" data-memo-id="${escapeHtml(entry.id)}">해제</button>` : ''}
+                </div>
+              </div>
+            `
+            : '';
+
           return `
             ${divider}
             <div class="entry-edit-box">
@@ -2169,13 +2346,15 @@
                   aria-expanded="${state.editAttachMenuOpen ? 'true' : 'false'}"
                 >+</button>
               </div>
+              ${editRangeBarHtml}
               ${editPhotosHtml}
               ${editLinksHtml}
               ${chipsHtml}
               <div class="entry-edit-buttons" style="justify-content:space-between; align-items:center;">
-                <div style="display:flex; align-items:center; gap:4px;">
+                <div style="display:flex; align-items:center; gap:4px; flex-wrap:wrap;">
                   <button type="button" class="icon-btn danger" data-action="delete-memo" data-memo-id="${escapeHtml(entry.id)}">지우기</button>
                   <button type="button" class="icon-btn" data-action="prompt-manual-check" data-memo-id="${escapeHtml(entry.id)}">+ 체크박스</button>
+                  <button type="button" class="icon-btn${editEndKey ? ' is-range-active' : ''}" data-action="toggle-edit-range-picker" data-memo-id="${escapeHtml(entry.id)}">${editRangeLabel ? editRangeLabel : '+ 기간'}</button>
                 </div>
                 <div style="display:flex; gap:8px;">
                   <button type="button" class="btn-secondary" data-action="cancel-edit">취소</button>
@@ -2214,6 +2393,10 @@
             </div>
           `
           : '';
+        const { startKey: entryStartKey, endKey: entryEndKey } = getMemoDaySpan(entry);
+        const entryRangeHtml = entryEndKey > entryStartKey
+          ? `<span class="entry-range-pill">${escapeHtml(formatDayRangeBadge(entryStartKey, entryEndKey))}</span>`
+          : '';
         return `
           ${divider}
           <div class="entry-swipe-wrap" data-memo-id="${escapeHtml(entry.id)}">
@@ -2221,7 +2404,7 @@
               <button type="button" class="entry-swipe-delete-btn" data-action="swipe-delete-memo" data-memo-id="${escapeHtml(entry.id)}">지우기</button>
             </div>
             <article class="entry-item entry-tappable entry-swipe-fg" data-action="start-edit" data-memo-id="${escapeHtml(entry.id)}">
-              <div class="entry-time-subtle">${escapeHtml(formatKoreanTime(entry.createdAt))}${entry.isGuide ? ' · 시작 가이드' : entry.isSample ? ' · 예시' : ''}</div>
+              <div class="entry-time-subtle">${escapeHtml(formatKoreanTime(entry.createdAt))}${entryRangeHtml}${entry.isGuide ? ' · 시작 가이드' : entry.isSample ? ' · 예시' : ''}</div>
               ${entry.content ? `<div class="writing-text">${escapeHtml(entry.content)}</div>` : ''}
               ${entryPhotosHtml}
               ${entryLinksHtml}
@@ -2253,7 +2436,8 @@
   // MARK: - View Renderers
 
   function renderTodayView() {
-    const todayEntries = state.memos.filter((m) => isToday(m.createdAt));
+    const todayKey = toDayKey(new Date());
+    const todayEntries = state.memos.filter((m) => memoCoversDay(m, todayKey));
 
     if (todayEntries.length > 0) {
       return renderDailyPaperSheet(todayEntries, {
@@ -2347,10 +2531,40 @@
 
     const canSubmit = Boolean(draftVal.trim() || state.draftPhotos.length > 0 || state.draftLinks.length > 0);
 
+    const baseStartKey = isAllTab ? (state.selectedDayKey || todayKey) : todayKey;
+    const activeEndKey = state.draftEndDayKey && state.draftEndDayKey > baseStartKey ? state.draftEndDayKey : '';
+    const activeRangeLabel = activeEndKey ? formatDayRangeBadge(baseStartKey, activeEndKey) : '';
+    const minEndKey = addDaysToDayKey(baseStartKey, 1);
+
+    const rangePickerHtml = state.rangePickerOpen
+      ? `
+        <div class="range-picker-bar">
+          <span class="range-picker-label">종료일</span>
+          <input type="date" id="composer-end-date-input" class="range-date-input" value="${escapeHtml(activeEndKey)}" min="${minEndKey}" />
+          <div class="range-quick-group">
+            <button type="button" class="range-quick-btn" data-action="set-quick-range" data-days="1">+1일</button>
+            <button type="button" class="range-quick-btn" data-action="set-quick-range" data-days="2">+2일</button>
+            <button type="button" class="range-quick-btn" data-action="set-quick-range" data-days="3">+3일</button>
+            ${activeEndKey ? `<button type="button" class="range-quick-btn is-clear" data-action="clear-draft-range">해제</button>` : ''}
+          </div>
+        </div>
+      `
+      : '';
+
+    const rangeFootControlHtml = activeRangeLabel
+      ? `
+        <span class="composer-range-chip">
+          <button type="button" class="composer-range-chip-btn" data-action="toggle-range-picker">${escapeHtml(activeRangeLabel)}</button>
+          <button type="button" class="composer-range-chip-x" data-action="clear-draft-range" aria-label="기간 해제">×</button>
+        </span>
+      `
+      : `<button type="button" class="composer-range-trigger${state.rangePickerOpen ? ' is-open' : ''}" data-action="toggle-range-picker">기간 설정</button>`;
+
     return `
       <div class="composer-dock">
         ${scrollTopHtml}
         <section class="paper-surface composer-card">
+          ${rangePickerHtml}
           ${draftAttachmentsHtml}
           <div class="composer-inline-row">
             <div class="composer-input-wrap">
@@ -2376,6 +2590,7 @@
           </div>
           <div class="composer-foot">
             <span class="composer-hint">${escapeHtml(hintText)}</span>
+            ${rangeFootControlHtml}
           </div>
         </section>
       </div>
@@ -2424,21 +2639,43 @@
     const recordDays = new Set();
     const priorityDays = new Set();
     const scheduleLabelsByDay = new Map();
+    const multiDaySpans = [];
     const todayKey = toDayKey(new Date());
+    const monthStartKey = `${year}-${String(month + 1).padStart(2, '0')}-01`;
+    const monthEndKey = `${year}-${String(month + 1).padStart(2, '0')}-${String(daysInMonth).padStart(2, '0')}`;
+
     for (const m of state.memos) {
-      const k = toDayKey(m.createdAt);
-      recordDays.add(k);
+      const { startKey, endKey } = getMemoDaySpan(m);
       const pendingItems = m.checklistItems.filter((c) => !c.isCompleted);
-      const isFuture = k > todayKey;
-      if (isFuture || pendingItems.length > 0) {
-        priorityDays.add(k);
-        if (!scheduleLabelsByDay.has(k)) scheduleLabelsByDay.set(k, []);
-        if (pendingItems.length > 0) {
-          for (const item of pendingItems) {
-            scheduleLabelsByDay.get(k).push(item.title);
+      const isMulti = endKey > startKey;
+      const cleanTitle = (pendingItems[0]?.title || m.content || '').replace(/\s+/g, ' ').trim();
+
+      if (isMulti) {
+        if (endKey >= monthStartKey && startKey <= monthEndKey) {
+          multiDaySpans.push({ startKey, endKey, title: cleanTitle || '연속 일정' });
+        }
+        let cur = startKey < monthStartKey ? monthStartKey : startKey;
+        const cap = endKey > monthEndKey ? monthEndKey : endKey;
+        let guard = 0;
+        while (cur <= cap && guard < 40) {
+          recordDays.add(cur);
+          priorityDays.add(cur);
+          cur = addDaysToDayKey(cur, 1);
+          guard++;
+        }
+      } else {
+        recordDays.add(startKey);
+        const isFuture = startKey > todayKey;
+        if (isFuture || pendingItems.length > 0) {
+          priorityDays.add(startKey);
+          if (!scheduleLabelsByDay.has(startKey)) scheduleLabelsByDay.set(startKey, []);
+          if (pendingItems.length > 0) {
+            for (const item of pendingItems) {
+              scheduleLabelsByDay.get(startKey).push(item.title);
+            }
+          } else if (isFuture && cleanTitle) {
+            scheduleLabelsByDay.get(startKey).push(cleanTitle);
           }
-        } else if (isFuture) {
-          scheduleLabelsByDay.get(k).push(m.content.replace(/\s+/g, ' ').trim());
         }
       }
     }
@@ -2451,23 +2688,53 @@
     }
     for (let d = 1; d <= daysInMonth; d++) {
       const key = `${year}-${String(month + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+      const col = (startWeekday + d - 1) % 7;
       const isSel = key === state.selectedDayKey;
       const isT = key === todayKey;
       const isPrio = priorityDays.has(key);
       const hasRec = recordDays.has(key);
 
+      const coveringSpans = multiDaySpans.filter((sp) => key >= sp.startKey && key <= sp.endKey);
+      const primarySpan = coveringSpans[0] || null;
+      let spanPosClass = '';
+      if (primarySpan) {
+        const connectsLeft = key > primarySpan.startKey && col > 0 && d > 1;
+        const connectsRight = key < primarySpan.endKey && col < 6 && d < daysInMonth;
+        if (connectsLeft && connectsRight) spanPosClass = 'is-mid';
+        else if (connectsRight) spanPosClass = 'is-start';
+        else if (connectsLeft) spanPosClass = 'is-end';
+        else spanPosClass = 'is-solo';
+      }
+
       if (isScheduleMode) {
         const labels = scheduleLabelsByDay.get(key) || [];
-        const firstLabel = labels[0] || '';
-        const extraCount = labels.length > 1 ? labels.length - 1 : 0;
-        const scheduleContentHtml = firstLabel
-          ? `
-            <span class="cal-sched-chip">${escapeHtml(firstLabel)}</span>
-            ${extraCount > 0 ? `<span class="cal-sched-more">+${extraCount}</span>` : ''}
-          `
-          : hasRec
-            ? '<span class="cal-dot is-subtle" style="margin-top:4px;"></span>'
-            : '';
+        let scheduleContentHtml = '';
+        if (primarySpan) {
+          const showSpanTitle = key === primarySpan.startKey || col === 0 || d === 1;
+          const extraSingle = labels.length + (coveringSpans.length - 1);
+          if (showSpanTitle) {
+            scheduleContentHtml = `
+              <span class="cal-sched-chip is-span-chip ${spanPosClass}">${escapeHtml(primarySpan.title)}</span>
+              ${extraSingle > 0 ? `<span class="cal-sched-more">+${extraSingle}</span>` : ''}
+            `;
+          } else {
+            scheduleContentHtml = `
+              <span class="cal-sched-span-cont ${spanPosClass}" aria-hidden="true"></span>
+              ${labels[0] ? `<span class="cal-sched-chip">${escapeHtml(labels[0])}</span>` : ''}
+            `;
+          }
+        } else {
+          const firstLabel = labels[0] || '';
+          const extraCount = labels.length > 1 ? labels.length - 1 : 0;
+          scheduleContentHtml = firstLabel
+            ? `
+              <span class="cal-sched-chip">${escapeHtml(firstLabel)}</span>
+              ${extraCount > 0 ? `<span class="cal-sched-more">+${extraCount}</span>` : ''}
+            `
+            : hasRec
+              ? '<span class="cal-dot is-subtle" style="margin-top:4px;"></span>'
+              : '';
+        }
 
         cellsHtml += `
           <button type="button" class="cal-day is-schedule-cell ${isSel ? 'selected' : ''} ${isT ? 'today' : ''}" data-action="select-day" data-day-key="${key}">
@@ -2476,21 +2743,23 @@
           </button>
         `;
       } else {
-        const dotHtml = isPrio
-          ? '<span class="cal-dot is-priority"></span>'
-          : hasRec
-            ? '<span class="cal-dot is-subtle"></span>'
-            : '<span style="height:6px;"></span>';
+        const indicatorHtml = primarySpan
+          ? `<span class="cal-span-slot"><span class="cal-span-bar ${spanPosClass}"></span></span>`
+          : isPrio
+            ? '<span class="cal-dot is-priority"></span>'
+            : hasRec
+              ? '<span class="cal-dot is-subtle"></span>'
+              : '<span style="height:6px;"></span>';
         cellsHtml += `
           <button type="button" class="cal-day ${isSel ? 'selected' : ''} ${isT ? 'today' : ''}" data-action="select-day" data-day-key="${key}">
             <span>${d}</span>
-            ${dotHtml}
+            ${indicatorHtml}
           </button>
         `;
       }
     }
 
-    const selectedEntries = state.memos.filter((m) => toDayKey(m.createdAt) === state.selectedDayKey);
+    const selectedEntries = state.memos.filter((m) => memoCoversDay(m, state.selectedDayKey));
     const selectedDateObj = parseDayKey(state.selectedDayKey);
     const isSelectedFuture = state.selectedDayKey > todayKey;
 
@@ -2526,15 +2795,20 @@
             ${upcoming
               .slice(0, 6)
               .map((m) => {
-                const mKey = toDayKey(m.createdAt);
+                const { startKey: mKey, endKey: mEndKey } = getMemoDaySpan(m);
+                const isOngoing = mKey <= todayKey && mEndKey >= todayKey;
                 const dLeft = Math.max(1, daysBetween(new Date(), parseDayKey(mKey)));
+                const badgeText = isOngoing ? '진행 중' : `D-${dLeft}`;
+                const dateLabel = mEndKey > mKey
+                  ? formatDayRangeBadge(mKey, mEndKey)
+                  : formatKoreanDate(parseDayKey(mKey));
                 const title = m.content.replace(/\s+/g, ' ').trim();
-                const shortTitle = title.length > 26 ? `${title.slice(0, 26)}…` : title;
+                const shortTitle = title.length > 24 ? `${title.slice(0, 24)}…` : title;
                 return `
                   <button type="button" class="upcoming-row" data-action="select-day" data-day-key="${mKey}">
-                    <span class="dday-pill">D-${dLeft}</span>
+                    <span class="dday-pill${isOngoing ? ' is-ongoing' : ''}">${badgeText}</span>
                     <span class="upcoming-title">${escapeHtml(shortTitle)}</span>
-                    <span class="upcoming-date">${escapeHtml(formatKoreanDate(parseDayKey(mKey)))}</span>
+                    <span class="upcoming-date">${escapeHtml(dateLabel)}</span>
                   </button>
                 `;
               })
@@ -3955,7 +4229,7 @@
           • <strong>홈 화면 앱으로 쓰기</strong>: Safari 하단 공유 버튼 → <em>홈 화면에 추가</em><br/>
           • <strong>잠금 화면 바로 쓰기 (추후 제공 예정)</strong>: 단축어 앱의 <em>URL 열기</em>는 일반 Safari로 열려 홈 화면 앱의 기록과 연동되지 않습니다. 홈 화면 앱과 연동되는 빠른 쓰기 기능은 추후 업데이트로 제공될 예정입니다.
         </div>
-        <div class="sys-label" style="opacity:0.65; text-align:right;">오늘 한 장 · v54</div>
+        <div class="sys-label" style="opacity:0.65; text-align:right;">오늘 한 장 · v55</div>
       </section>
     `;
   }
@@ -4069,7 +4343,22 @@
         comp.addEventListener('input', (e) => {
           if (state.activeTab === 'all') state.dateDraftText = e.target.value;
           else state.draftText = e.target.value;
-          if (submitBtn) {
+          const endDateInput = document.getElementById('composer-end-date-input');
+      if (endDateInput) {
+        endDateInput.addEventListener('change', (e) => {
+          const val = e.target.value;
+          const baseKey = state.activeTab === 'all' ? (state.selectedDayKey || toDayKey(new Date())) : toDayKey(new Date());
+          if (val && val > baseKey) {
+            state.draftEndDayKey = val;
+            state.rangePickerOpen = false;
+          } else {
+            state.draftEndDayKey = null;
+          }
+          render();
+        });
+      }
+
+      if (submitBtn) {
             submitBtn.disabled = !e.target.value.trim() && state.draftPhotos.length === 0 && state.draftLinks.length === 0;
           }
           autoResizeComposer();
@@ -4089,6 +4378,21 @@
           state.pendingFocusComposer = false;
           setTimeout(() => comp.focus(), 60);
         }
+      }
+
+      const endDateInput = document.getElementById('composer-end-date-input');
+      if (endDateInput) {
+        endDateInput.addEventListener('change', (e) => {
+          const val = e.target.value;
+          const baseKey = state.activeTab === 'all' ? (state.selectedDayKey || toDayKey(new Date())) : toDayKey(new Date());
+          if (val && val > baseKey) {
+            state.draftEndDayKey = val;
+            state.rangePickerOpen = false;
+          } else {
+            state.draftEndDayKey = null;
+          }
+          render();
+        });
       }
 
       if (submitBtn) {
@@ -4130,6 +4434,21 @@
           state.editingText = e.target.value;
         });
         setTimeout(() => editInput.focus(), 40);
+      }
+      const editEndInput = document.getElementById('edit-end-date-input');
+      if (editEndInput) {
+        editEndInput.addEventListener('change', (e) => {
+          const val = e.target.value;
+          const targetMemoId = e.target.dataset.memoId || state.editingMemoID;
+          const memo = state.memos.find((m) => m.id === targetMemoId);
+          if (memo) {
+            const startKey = toDayKey(memo.createdAt);
+            memo.endDayKey = val && val > startKey ? val : null;
+            state.editRangePickerOpen = false;
+            saveMemos();
+            render();
+          }
+        });
       }
     }
 
@@ -4321,6 +4640,55 @@
           document.getElementById('main-content')?.scrollTo({ top: 0, behavior: 'smooth' });
           break;
         }
+        case 'toggle-range-picker': {
+          state.rangePickerOpen = !state.rangePickerOpen;
+          state.attachMenuOpen = false;
+          render();
+          break;
+        }
+        case 'set-quick-range': {
+          const days = Number(target.dataset.days || 1);
+          const baseKey = state.activeTab === 'all' ? (state.selectedDayKey || toDayKey(new Date())) : toDayKey(new Date());
+          if (days > 0) {
+            state.draftEndDayKey = addDaysToDayKey(baseKey, days);
+            state.rangePickerOpen = false;
+            render();
+          }
+          break;
+        }
+        case 'clear-draft-range': {
+          state.draftEndDayKey = null;
+          state.rangePickerOpen = false;
+          render();
+          break;
+        }
+        case 'toggle-edit-range-picker': {
+          state.editRangePickerOpen = !state.editRangePickerOpen;
+          state.editAttachMenuOpen = false;
+          render();
+          break;
+        }
+        case 'set-edit-quick-range': {
+          const days = Number(target.dataset.days || 1);
+          const memo = state.memos.find((m) => m.id === (memoId || state.editingMemoID));
+          if (memo && days > 0) {
+            memo.endDayKey = addDaysToDayKey(toDayKey(memo.createdAt), days);
+            state.editRangePickerOpen = false;
+            saveMemos();
+            render();
+          }
+          break;
+        }
+        case 'clear-edit-range': {
+          const memo = state.memos.find((m) => m.id === (memoId || state.editingMemoID));
+          if (memo) {
+            memo.endDayKey = null;
+            state.editRangePickerOpen = false;
+            saveMemos();
+            render();
+          }
+          break;
+        }
         case 'toggle-attach-menu': {
           state.attachMenuOpen = !state.attachMenuOpen;
           state.editAttachMenuOpen = false;
@@ -4487,6 +4855,7 @@
             state.editingMemoID = memo.id;
             state.editingText = memo.content;
             state.editAttachMenuOpen = false;
+            state.editRangePickerOpen = false;
             render();
           }
           break;
@@ -4549,6 +4918,7 @@
           state.editingMemoID = null;
           state.editingText = '';
           state.editAttachMenuOpen = false;
+          state.editRangePickerOpen = false;
           render();
           break;
         }
@@ -4582,6 +4952,12 @@
           const selDate = parseDayKey(state.selectedDayKey);
           state.calendarMonth = new Date(selDate.getFullYear(), selDate.getMonth(), 1);
           state.editingMemoID = null;
+          state.editRangePickerOpen = false;
+          state.editAttachMenuOpen = false;
+          state.rangePickerOpen = false;
+          if (state.draftEndDayKey && state.draftEndDayKey <= state.selectedDayKey) {
+            state.draftEndDayKey = null;
+          }
           render();
           break;
         }
